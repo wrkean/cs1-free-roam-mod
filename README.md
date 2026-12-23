@@ -14,6 +14,29 @@ A Cities: Skylines 1 mod that lets you directly walk and drive around your city.
 - **Game assets** — uses real `VehicleInfo` and `CitizenInfo` prefabs from the game.
 - **Safe restore** — restores the game camera, UI and cursor when leaving Free Roam.
 
+## Installation
+
+Requirements:
+
+- Cities: Skylines 1
+- [CitiesHarmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402) (Harmony 2)
+
+Steps:
+
+1. Download the latest `FreeRoam-vX.Y.Z.zip` from the
+   [Releases](https://github.com/wrkean/cs1_free-roam-mod/releases) page.
+2. Extract the `Free Roam` folder into your game's mods folder:
+   `...\Cities_Skylines\Files\Mods\`
+   For a default Steam install: `C:\Program Files (x86)\Steam\steamapps\common\Cities_Skylines\Files\Mods\`
+3. The result should look like:
+   `Files\Mods\Free Roam\FreeRoam.dll` and `Files\Mods\Free Roam\CitiesHarmony.API.dll`
+4. Start the game, open **Content Manager → Mods**, and enable **Free Roam**.
+5. Load a city and press `F5` to pick a starting point.
+
+To uninstall, disable the mod in Content Manager and delete the `Files\Mods\Free Roam` folder.
+
+If you are building from source instead, see [Build](#build).
+
 ## Controls
 
 | Key | Action |
