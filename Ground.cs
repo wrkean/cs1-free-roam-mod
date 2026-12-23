@@ -85,6 +85,47 @@ namespace FreeRoam
             return SampleAt(x, z, referenceY, 3.5f, 8f).height;
         }
 
+        /// <summary>
+        /// Marches a camera ray against the terrain surface and snaps the hit to any
+        /// road/network surface above it. Returns false for water or out-of-map hits.
+        /// </summary>
+        public static bool TryRaycastGround(Ray ray, out Vector3 hit)
+        {
+            hit = Vector3.zero;
+            TerrainManager terrain = Singleton<TerrainManager>.instance;
+            if (terrain == null) return false;
+
+            float maxDist = 9000f;
+            float prevT = 0f;
+            float t = 2f;
+            while (t < maxDist)
+            {
+                Vector3 p = ray.origin + ray.direction * t;
+                float diff = p.y - terrain.SampleDetailHeightSmooth(p);
+                if (diff <= 0f)
+                {
+                    float lo = prevT;
+                    float hi = t;
+                    for (int i = 0; i < 18; i++)
+                    {
+                        float mid = (lo + hi) * 0.5f;
+                        Vector3 mp = ray.origin + ray.direction * mid;
+                        float md = mp.y - terrain.SampleDetailHeightSmooth(mp);
+                        if (md <= 0f) hi = mid; else lo = mid;
+                    }
+                    Vector3 hp = ray.origin + ray.direction * hi;
+                    if (Mathf.Abs(hp.x) > 8500f || Mathf.Abs(hp.z) > 8500f) return false;
+                    Sample sample = SampleAt(hp.x, hp.z, hp.y + 2f, 3.5f, 4f);
+                    if (sample.IsDeepWater) return false;
+                    hit = new Vector3(hp.x, sample.height, hp.z);
+                    return true;
+                }
+                prevT = t;
+                t += Mathf.Max(2f, t * 0.008f);
+            }
+            return false;
+        }
+
         /// <summary>Returns true if a building lies along the ray within distance.</summary>
         public static bool BuildingBlocked(Vector3 origin, Vector3 direction, float distance, float upOffset)
         {

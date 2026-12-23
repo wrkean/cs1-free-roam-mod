@@ -15,10 +15,11 @@ namespace FreeRoam
 
         public static bool IsActive
         {
-            get { return Instance != null && Instance.active; }
+            get { return Instance != null && (Instance.active || Instance.selectingStart); }
         }
 
         private bool active;
+        private bool selectingStart;
         private bool driving;
 
         // Saved game state.
@@ -97,9 +98,14 @@ namespace FreeRoam
         {
             if (!active)
             {
+                if (selectingStart)
+                {
+                    UpdateStartSelection();
+                    return;
+                }
                 if (Input.GetKeyDown(KeyCode.F5))
                 {
-                    if (CanEnter()) Enter();
+                    if (CanEnter()) BeginStartSelection();
                 }
                 return;
             }
@@ -148,7 +154,64 @@ namespace FreeRoam
             return true;
         }
 
-        private void Enter()
+        private void BeginStartSelection()
+        {
+            try
+            {
+                ToolsModifierControl.SetTool<DefaultTool>();
+                selectingStart = true;
+                message = string.Empty;
+                messageUntil = 0f;
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                Debug.Log("[FreeRoam] Start location selection opened.");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[FreeRoam] Failed to open start selection: " + e);
+                selectingStart = false;
+            }
+        }
+
+        private void CancelStartSelection()
+        {
+            if (!selectingStart) return;
+            selectingStart = false;
+            message = string.Empty;
+            messageUntil = 0f;
+            Debug.Log("[FreeRoam] Start location selection cancelled.");
+        }
+
+        private void UpdateStartSelection()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.F5))
+            {
+                CancelStartSelection();
+                return;
+            }
+            if (!Input.GetMouseButtonDown(0)) return;
+            if (UIView.HasModalInput() || UIView.HasInputFocus()) return;
+
+            Vector3 mouse = Input.mousePosition;
+            // Ignore clicks over the game's bottom toolbar.
+            if (mouse.y < Mathf.Max(110f, Screen.height * 0.1f)) return;
+
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            Ray ray = cam.ScreenPointToRay(mouse);
+            Vector3 hit;
+            if (!Ground.TryRaycastGround(ray, out hit))
+            {
+                ShowMessage("Pick a dry spot on land.");
+                return;
+            }
+            bool onRoad;
+            Vector3 start = Ground.FindSpawn(hit.x, hit.z, false, out onRoad);
+            selectingStart = false;
+            Enter(start);
+        }
+
+        private void Enter(Vector3 start)
         {
             try
             {
@@ -179,10 +242,7 @@ namespace FreeRoam
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
 
-                // Start near the camera's current focus point (on dry land / a surface).
-                Vector3 focus = cameraController.m_targetPosition;
-                bool onRoad;
-                Vector3 start = Ground.FindSpawn(focus.x, focus.z, false, out onRoad);
+                // Start at the location the player picked on the map.
                 playerPos = start;
                 playerPlanarVel = Vector3.zero;
                 playerVerticalVel = 0f;
@@ -221,6 +281,7 @@ namespace FreeRoam
         public void ExitNow()
         {
             if (active) Exit();
+            else if (selectingStart) CancelStartSelection();
         }
 
         private void Exit()
@@ -871,13 +932,19 @@ namespace FreeRoam
 
         private void OnGUI()
         {
-            if (!active) return;
+            if (!active && !selectingStart) return;
             EnsureStyles();
 
             float scale = Mathf.Max(1f, Screen.height / 1080f);
             GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1f));
             float w = Screen.width / scale;
             float h = Screen.height / scale;
+
+            if (selectingStart)
+            {
+                DrawStartSelectionGui(w, h);
+                return;
+            }
 
             // Controls panel (top-left).
             float panelW = 440f;
@@ -922,6 +989,29 @@ namespace FreeRoam
                 GUIStyle centered = new GUIStyle(textStyle);
                 centered.alignment = TextAnchor.MiddleCenter;
                 centered.fontSize = 17;
+                GUI.Label(toast, message, centered);
+            }
+        }
+
+        private void DrawStartSelectionGui(float w, float h)
+        {
+            float panelW = Mathf.Min(w - 60f, 680f);
+            float panelH = 132f;
+            Rect panel = new Rect(w * 0.5f - panelW * 0.5f, 48f, panelW, panelH);
+            GUI.Box(panel, GUIContent.none, panelStyle);
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 12f, panelW - 40f, 30f), "FREE ROAM — CHOOSE YOUR STARTING POINT", titleStyle);
+
+            GUIStyle centered = new GUIStyle(textStyle);
+            centered.alignment = TextAnchor.MiddleCenter;
+            centered.fontSize = 17;
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 46f, panelW - 40f, 70f),
+                "Left-click anywhere on the map to start there.\nMove and zoom the camera normally.   Esc / F5 to cancel.", centered);
+
+            if (Time.unscaledTime < messageUntil && !string.IsNullOrEmpty(message))
+            {
+                float toastW = Mathf.Min(w - 80f, 520f);
+                Rect toast = new Rect(w * 0.5f - toastW * 0.5f, panel.y + panelH + 14f, toastW, 42f);
+                GUI.Box(toast, GUIContent.none, panelStyle);
                 GUI.Label(toast, message, centered);
             }
         }
