@@ -11,6 +11,7 @@ namespace FreeRoam
         internal const string SettingsFileName = "FreeRoamSettings";
         private static SettingsFile settingsFile;
         private static SavedBool returnToExitPosition;
+        private static SavedFloat engineVolume;
 
         private static GameObject controllerObject;
 
@@ -18,6 +19,12 @@ namespace FreeRoam
         public static bool ReturnToExitPosition
         {
             get { return returnToExitPosition == null || returnToExitPosition.value; }
+        }
+
+        /// <summary>Engine volume multiplier (0..1) for the driven vehicle.</summary>
+        public static float EngineVolume
+        {
+            get { return engineVolume == null ? 0.7f : Mathf.Clamp01(engineVolume.value); }
         }
 
         public string Name
@@ -50,6 +57,7 @@ namespace FreeRoam
                 Debug.LogWarning("[FreeRoam] Could not load settings file: " + e.Message);
             }
             returnToExitPosition = new SavedBool("returnCameraToExit", SettingsFileName, true, true);
+            engineVolume = new SavedFloat("engineVolume", SettingsFileName, 0.7f, true);
         }
 
         public void OnSettingsUI(UIHelperBase helper)
@@ -57,8 +65,16 @@ namespace FreeRoam
             EnsureSettings();
             UIHelperBase group = helper.AddGroup("Free Roam");
             group.AddCheckbox("Return the camera to where Free Roam was exited", ReturnToExitPosition, OnReturnToExitChanged);
+            group.AddSlider("Engine volume", 0f, 1f, 0.05f, EngineVolume, OnEngineVolumeChanged);
             group.AddSpace(8);
             group.AddButton("Open the controls list", delegate { Debug.Log("[FreeRoam] F5 start, Tab drive/walk, E enter car, V view, H HUD, R reset, Esc exit."); });
+        }
+
+        private void OnEngineVolumeChanged(float value)
+        {
+            if (engineVolume != null) engineVolume.value = Mathf.Clamp01(value);
+            try { GameSettings.SaveAll(); }
+            catch (Exception e) { Debug.LogWarning("[FreeRoam] Could not save settings: " + e.Message); }
         }
 
         private void OnReturnToExitChanged(bool value)

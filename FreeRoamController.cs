@@ -62,10 +62,6 @@ namespace FreeRoam
         private float vehicleSteer; // degrees
         private float wheelDistance;
         private const float NearbyVehicleRadius = 40f;
-        private float lastSurfaceHeight;
-        private bool lastOnNetwork;
-        private int surfaceLostFrames;
-        private float lastSurfaceLogTime;
         private VehicleAudio vehicleAudio;
         private const float MaxForwardSpeed = 55f;   // ~92 km/h in game units
         private const float MaxReverseSpeed = 18f;
@@ -741,78 +737,12 @@ namespace FreeRoam
         // ------------------------------------------------------------------ Driving
 
         /// <summary>
-        /// Samples the surface around the car. Casts a few rays from different heights and keeps
-        /// the network surface that continues the one the car was last driving on, so a deck just
-        /// above the car is followed instead of falling through to the terrain below it.
+        /// Samples the surface around the car without picking up overpasses or footbridges above it.
+        /// The downward ray starts only ~2 m above the car base instead of 5 m.
         /// </summary>
         private Ground.Sample SampleDrivingSurface(float x, float z)
         {
-            Ground.Sample near = Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 0.5f, 6f);
-            Ground.Sample mid = Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 3.0f, 6f);
-            Ground.Sample far = Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 6.5f, 6f);
-
-            Ground.Sample best = near;
-            if (lastOnNetwork)
-            {
-                // The nearby surface already matches what we were driving on: keep it, even if a
-                // bridge happens to pass overhead a few metres up.
-                if (!(near.onNetwork && Mathf.Abs(near.height - lastSurfaceHeight) <= 1.5f))
-                {
-                    float bestDelta = Mathf.Abs(best.height - lastSurfaceHeight);
-                    ConsiderSurface(mid, ref best, ref bestDelta);
-                    ConsiderSurface(far, ref best, ref bestDelta);
-                }
-            }
-
-            // Lane positions are exactly where the game's vehicles drive; prefer them over the
-            // coarse ray hit so the car sits on the road surface instead of inside it.
-            if (best.onNetwork && best.segment != 0)
-            {
-                float laneHeight;
-                if (Ground.TryGetLaneHeight(best.segment, new Vector3(x, best.height, z), out laneHeight))
-                {
-                    best.height = laneHeight;
-                }
-            }
-
-            if (best.onNetwork && !near.onNetwork && Time.unscaledTime - lastSurfaceLogTime > 2f)
-            {
-                lastSurfaceLogTime = Time.unscaledTime;
-                Debug.Log("[FreeRoam] Followed elevated surface at " + best.height + " (car " + vehiclePos.y + ", terrain " + near.terrain + ")");
-            }
-            else if (Time.unscaledTime - lastSurfaceLogTime > 2f && Mathf.Abs(best.height - vehiclePos.y) > 0.3f)
-            {
-                lastSurfaceLogTime = Time.unscaledTime;
-                Debug.Log("[FreeRoam] Surface: car=" + vehiclePos.y + " chosen=" + best.height + " net=" + best.onNetwork
-                    + " near=" + near.height + "/" + near.onNetwork + " mid=" + mid.height + "/" + mid.onNetwork
-                    + " far=" + far.height + "/" + far.onNetwork + " last=" + lastSurfaceHeight + "/" + lastOnNetwork
-                    + " terrain=" + near.terrain);
-            }
-            return best;
-        }
-
-        private void ConsiderSurface(Ground.Sample candidate, ref Ground.Sample best, ref float bestDelta)
-        {
-            if (!candidate.onNetwork) return;
-            float delta = Mathf.Abs(candidate.height - lastSurfaceHeight);
-            if (delta > 3.5f || delta >= bestDelta) return;
-            best = candidate;
-            bestDelta = delta;
-        }
-
-        /// <summary>Remembers the surface under the car, keeping it across brief misses.</summary>
-        private void TrackSurface(Ground.Sample sample)
-        {
-            if (sample.onNetwork)
-            {
-                lastSurfaceHeight = sample.height;
-                lastOnNetwork = true;
-                surfaceLostFrames = 0;
-            }
-            else if (lastOnNetwork && ++surfaceLostFrames > 30)
-            {
-                lastOnNetwork = false;
-            }
+            return Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 0.5f, 6f);
         }
 
         private void UpdateDriving(float dt)
@@ -911,7 +841,6 @@ namespace FreeRoam
             }
 
             Ground.Sample sample = SampleDrivingSurface(cand.x, cand.z);
-            TrackSurface(sample);
             if (sample.IsDeepWater)
             {
                 blocked = true;
@@ -942,7 +871,6 @@ namespace FreeRoam
             {
                 // Follow the surface, letting steep ramps move the car vertically faster at speed.
                 float maxVerticalRate = Mathf.Max(3f, speedAbs * 0.9f);
-                if (sample.height > vehiclePos.y + 0.5f) maxVerticalRate += 6f;
                 vehiclePos.y = Mathf.MoveTowards(vehiclePos.y, sample.height, maxVerticalRate * dt + 0.02f);
             }
 
@@ -1093,9 +1021,6 @@ namespace FreeRoam
             driveCamYaw = vehicleYaw;
             driveCamYawVelocity = 0f;
             lastVehicleYaw = vehicleYaw;
-            lastSurfaceHeight = vehiclePos.y;
-            lastOnNetwork = true;
-            surfaceLostFrames = 0;
             driveCamPitch = firstPerson ? 0f : 18f;
             lastManualLook = -10f;
             RefreshVehicleVisibility();
@@ -1236,9 +1161,8 @@ namespace FreeRoam
             float dist = Mathf.Lerp(16.5f, 22f, speedFactor) * zoom;
             Vector3 pos = target - rot * Vector3.forward * dist;
 
-            Ground.Sample camGround = SampleDrivingSurface(pos.x, pos.z);
-            if (pos.y < camGround.height + 1.0f) pos.y = camGround.height + 1.0f;
-            if (pos.y < vehiclePos.y + 1.2f) pos.y = vehiclePos.y + 1.2f;
+            float ground = Ground.HeightAt(pos.x, pos.z, pos.y + 6f);
+            if (pos.y < ground + 1.0f) pos.y = ground + 1.0f;
 
             gameCamera.transform.position = pos;
             gameCamera.transform.rotation = rot;

@@ -64,6 +64,7 @@ namespace FreeRoam
             float targetPitch = Mathf.Lerp(0.75f, 2.15f, rpm) + Mathf.Abs(throttle) * 0.1f;
             float targetVolume = Mathf.Lerp(0.16f, 0.42f, rpm) + Mathf.Abs(throttle) * 0.06f;
             if (speedAbs < 0.5f) targetVolume *= 0.75f;
+            targetVolume *= Mod.EngineVolume;
 
             float blend = 1f - Mathf.Exp(-8f * dt);
             engine.pitch = Mathf.Lerp(engine.pitch, targetPitch, blend);

@@ -34,9 +34,10 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 
 ## Known issues
 
-- On some elevated roads the car can align correctly and then intermittently sink a
-  little into the deck. The surface search prefers the exact lane height, but
-  stacked or overlapping road segments can still confuse it.
+- On elevated roads the car can align correctly and then sink into the deck. The
+  surface search only looks about 2 m above the car (so footbridges overhead are
+  not mistaken for the ground), which means a deck further above can be missed.
+  This is a known limitation of the current approach.
 - Vehicle sounds are synthesized by the mod, not the game's own engine audio, so
   they are simpler than the sound of simulated traffic.
 
@@ -48,6 +49,7 @@ for *Free Roam*:
 - **Return the camera to where Free Roam was exited** (default on) — when enabled the
   game camera stays at the spot where you left Free Roam. Disable it to jump back to
   where you entered Free Roam instead.
+- **Engine volume** (default 0.7) — volume of the driven vehicle's engine sound.
 
 ## Build
 
