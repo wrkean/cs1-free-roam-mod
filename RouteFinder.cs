@@ -25,8 +25,13 @@ namespace FreeRoam
             NetManager nm = Singleton<NetManager>.instance;
             if (nm == null) return false;
 
-            List<ushort> starts = FindNearestNodes(nm, start);
-            List<ushort> targets = FindNearestNodes(nm, target);
+            Vector3 startSnap;
+            Vector3 targetSnap;
+            if (!TrySnapToLane(nm, start, out startSnap)) startSnap = start;
+            if (!TrySnapToLane(nm, target, out targetSnap)) targetSnap = target;
+
+            List<ushort> starts = FindNearestNodes(nm, startSnap);
+            List<ushort> targets = FindNearestNodes(nm, targetSnap);
             if (starts.Count == 0 || targets.Count == 0) return false;
 
             HashSet<ushort> targetSet = new HashSet<ushort>(targets);
@@ -38,9 +43,11 @@ namespace FreeRoam
 
                 points = new List<Vector3>();
                 points.Add(start);
+                points.Add(startSnap);
                 ushort first = nodePath[0];
                 ushort last = nodePath[nodePath.Count - 1];
-                distance = Vector3.Distance(start, nm.m_nodes.m_buffer[first].m_position);
+                distance = Vector3.Distance(start, startSnap) +
+                           Vector3.Distance(startSnap, nm.m_nodes.m_buffer[first].m_position);
 
                 for (int step = 0; step < segmentPath.Count; step++)
                 {
@@ -48,6 +55,8 @@ namespace FreeRoam
                     ushort fromNode = nodePath[step];
                     NetSegment segment = nm.m_segments.m_buffer[segmentId];
                     distance += segment.m_averageLength;
+                    // Pass through the junction centre so the line follows the road grid.
+                    points.Add(nm.m_nodes.m_buffer[fromNode].m_position);
                     try
                     {
                         Bezier3 bezier = segment.GenerateBezier(segmentId, fromNode);
@@ -59,8 +68,9 @@ namespace FreeRoam
                     }
                 }
 
-                distance += Vector3.Distance(nm.m_nodes.m_buffer[last].m_position, target);
-                points.Add(target);
+                points.Add(nm.m_nodes.m_buffer[last].m_position);
+                distance += Vector3.Distance(nm.m_nodes.m_buffer[last].m_position, targetSnap);
+                points.Add(targetSnap);
                 Debug.Log("[FreeRoam] Route: " + Mathf.RoundToInt(distance) + " m over " + segmentPath.Count + " segments.");
                 return true;
             }
@@ -115,6 +125,8 @@ namespace FreeRoam
 
                     float speed = Mathf.Max(6f, info.m_averageVehicleLaneSpeed);
                     float length = Mathf.Max(1f, segment.m_averageLength);
+                    float dy = Mathf.Abs(nm.m_nodes.m_buffer[other].m_position.y - nm.m_nodes.m_buffer[current].m_position.y);
+                    if (dy > 2f + length * 0.35f) continue;
                     float candidate = g + length / speed;
                     float old;
                     if (gScore.TryGetValue(other, out old) && candidate >= old) continue;
@@ -253,9 +265,67 @@ namespace FreeRoam
             float dx = pos.x - point.x;
             float dz = pos.z - point.z;
             float dy = pos.y - point.y;
+            // Hard gate: a road on another deck level is not a candidate.
+            if (Mathf.Abs(dy) > 8f) return;
             float d = dx * dx + dz * dz + dy * dy * 16f;
             if (!NodeHasCarSegment(nm, candidate)) return;
             found[candidate] = d;
+        }
+
+        private static bool TrySnapToLane(NetManager nm, Vector3 point, out Vector3 snapped)
+        {
+            snapped = point;
+            float best = float.MaxValue;
+            bool found = false;
+            int cx = Mathf.Clamp((int)(point.x / CellSize + GridRes * 0.5f), 0, GridRes - 1);
+            int cz = Mathf.Clamp((int)(point.z / CellSize + GridRes * 0.5f), 0, GridRes - 1);
+            int[] radii = { 1, 2, 4, 8 };
+            for (int r = 0; r < radii.Length && !found; r++)
+            {
+                int cellRadius = radii[r];
+                for (int gz = Mathf.Max(0, cz - cellRadius); gz <= Mathf.Min(GridRes - 1, cz + cellRadius); gz++)
+                {
+                    for (int gx = Mathf.Max(0, cx - cellRadius); gx <= Mathf.Min(GridRes - 1, cx + cellRadius); gx++)
+                    {
+                        ushort id = nm.m_segmentGrid[gz * GridRes + gx];
+                        int guard = 0;
+                        while (id != 0 && guard++ < 36864)
+                        {
+                            NetSegment segment = nm.m_segments.m_buffer[id];
+                            ushort next = segment.m_nextGridSegment;
+                            if ((segment.m_flags & NetSegment.Flags.Created) != 0 &&
+                                (segment.m_flags & (NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed)) == 0 &&
+                                HasCarAccess(segment, segment.Info))
+                            {
+                                Vector3 lanePos;
+                                uint laneId;
+                                int laneIndex;
+                                float laneOffset;
+                                try
+                                {
+                                    if (segment.GetClosestLanePosition(point,
+                                        NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport,
+                                        VehicleInfo.VehicleType.Car,
+                                        VehicleInfo.VehicleCategory.PassengerCar | VehicleInfo.VehicleCategory.CargoTruck | VehicleInfo.VehicleCategory.Bus | VehicleInfo.VehicleCategory.Taxi,
+                                        out lanePos, out laneId, out laneIndex, out laneOffset))
+                                    {
+                                        float d = (lanePos - point).sqrMagnitude;
+                                        if (d < best)
+                                        {
+                                            best = d;
+                                            snapped = lanePos;
+                                            found = true;
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                            id = next;
+                        }
+                    }
+                }
+            }
+            return found;
         }
 
         private static bool NodeHasCarSegment(NetManager nm, ushort nodeId)
