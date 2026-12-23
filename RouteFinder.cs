@@ -30,15 +30,11 @@ namespace FreeRoam
             if (starts.Count == 0 || targets.Count == 0) return false;
 
             HashSet<ushort> targetSet = new HashSet<ushort>(targets);
-            for (int mode = 0; mode < 2; mode++)
-            {
-            bool permissive = mode == 1;
             for (int i = 0; i < starts.Count; i++)
             {
                 List<ushort> nodePath;
                 List<ushort> segmentPath;
-                if (!TryAStar(nm, starts[i], targetSet, permissive, out nodePath, out segmentPath)) continue;
-                if (permissive) Debug.Log("[FreeRoam] Route used the permissive fallback (one-way lanes ignored).");
+                if (!TryAStar(nm, starts[i], targetSet, out nodePath, out segmentPath)) continue;
 
                 points = new List<Vector3>();
                 points.Add(start);
@@ -65,14 +61,14 @@ namespace FreeRoam
 
                 distance += Vector3.Distance(nm.m_nodes.m_buffer[last].m_position, target);
                 points.Add(target);
+                Debug.Log("[FreeRoam] Route: " + Mathf.RoundToInt(distance) + " m over " + segmentPath.Count + " segments.");
                 return true;
-            }
             }
             Debug.Log("[FreeRoam] Route failed. starts=" + starts.Count + " targets=" + targets.Count);
             return false;
         }
 
-        private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets, bool permissive,
+        private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets,
             out List<ushort> nodePath, out List<ushort> segmentPath)
         {
             nodePath = null;
@@ -111,10 +107,11 @@ namespace FreeRoam
                     NetInfo info = segment.Info;
                     if (info == null) continue;
 
+                    if (!HasCarAccess(segment, info)) continue;
                     bool fromStart = segment.m_startNode == current;
                     ushort other = fromStart ? segment.m_endNode : segment.m_startNode;
                     if (other == 0 || other == current) continue;
-                    if (!permissive && !IsDirectionAllowed(info, fromStart)) continue;
+                    if (!IsDirectionAllowed(segment, info, fromStart)) continue;
 
                     float speed = Mathf.Max(6f, info.m_averageVehicleLaneSpeed);
                     float length = Mathf.Max(1f, segment.m_averageLength);
@@ -163,7 +160,7 @@ namespace FreeRoam
             return Mathf.Sqrt(best) / MaxSpeedEstimate;
         }
 
-        private static bool IsDirectionAllowed(NetInfo info, bool fromStart)
+        private static bool IsDirectionAllowed(NetSegment segment, NetInfo info, bool fromStart)
         {
             if (info.m_lanes == null || info.m_lanes.Length == 0) return true;
             int forward = 0;
@@ -173,16 +170,37 @@ namespace FreeRoam
                 NetInfo.Lane lane = info.m_lanes[i];
                 if ((lane.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport)) == 0) continue;
                 if ((lane.m_vehicleType & VehicleInfo.VehicleType.Car) == 0) continue;
-                if (lane.m_direction == NetInfo.Direction.Forward) forward++;
-                else if (lane.m_direction == NetInfo.Direction.Backward) backward++;
-                else if (lane.m_direction == NetInfo.Direction.Both)
+                NetInfo.Direction both = lane.m_finalDirection & NetInfo.Direction.Both;
+                if (both == NetInfo.Direction.Forward) forward++;
+                else if (both == NetInfo.Direction.Backward) backward++;
+                else if (both == NetInfo.Direction.Both)
                 {
                     forward++;
                     backward++;
                 }
             }
+            // A segment can be stored reversed relative to its prefab, which flips lane directions.
+            if ((segment.m_flags & NetSegment.Flags.Invert) != 0)
+            {
+                int tmp = forward;
+                forward = backward;
+                backward = tmp;
+            }
             if (forward == 0 && backward == 0) return false;
             return fromStart ? forward > 0 : backward > 0;
+        }
+
+        private static bool HasCarAccess(NetSegment segment, NetInfo info)
+        {
+            if (info == null || info.m_lanes == null) return false;
+            if ((segment.m_flags & (NetSegment.Flags.CarBan | NetSegment.Flags.Blocked | NetSegment.Flags.Flooded)) != 0) return false;
+            for (int i = 0; i < info.m_lanes.Length; i++)
+            {
+                NetInfo.Lane lane = info.m_lanes[i];
+                if ((lane.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport)) != 0 &&
+                    (lane.m_vehicleType & VehicleInfo.VehicleType.Car) != 0) return true;
+            }
+            return false;
         }
 
         /// <summary>Nearest car-accessible nodes, closest first, searching outward until found.</summary>
@@ -230,8 +248,12 @@ namespace FreeRoam
             if (candidate == 0) return;
             if (found.ContainsKey(candidate)) return;
             Vector3 pos = nm.m_nodes.m_buffer[candidate].m_position;
-            // Full 3D distance so a node on a bridge deck wins over one directly underneath.
-            float d = (pos - point).sqrMagnitude;
+            // Heavy vertical penalty so a node on a bridge directly overhead does not win
+            // over a road at the player's own level.
+            float dx = pos.x - point.x;
+            float dz = pos.z - point.z;
+            float dy = pos.y - point.y;
+            float d = dx * dx + dz * dz + dy * dy * 16f;
             if (!NodeHasCarSegment(nm, candidate)) return;
             found[candidate] = d;
         }
@@ -243,16 +265,9 @@ namespace FreeRoam
             {
                 ushort segmentId = node.GetSegment(i);
                 if (segmentId == 0) continue;
-                NetInfo info = nm.m_segments.m_buffer[segmentId].Info;
-                if (info == null || info.m_lanes == null) continue;
-                for (int j = 0; j < info.m_lanes.Length; j++)
-                {
-                    if ((info.m_lanes[j].m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport)) != 0 &&
-                        (info.m_lanes[j].m_vehicleType & VehicleInfo.VehicleType.Car) != 0)
-                    {
-                        return true;
-                    }
-                }
+                NetSegment segment = nm.m_segments.m_buffer[segmentId];
+                if ((segment.m_flags & NetSegment.Flags.Created) == 0) continue;
+                if (HasCarAccess(segment, segment.Info)) return true;
             }
             return false;
         }
