@@ -13,17 +13,16 @@ jobs:
     # The mod references the game's own assemblies, so it has to build on a
     # runner with Cities: Skylines installed. Set the repository variable
     # CITIES_SKYLINES_DIR to the game folder for that runner.
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, windows]
     steps:
       - name: Check out
         uses: actions/checkout@v4
 
       - name: Build and package
+        shell: pwsh
         env:
           CITIES_SKYLINES_DIR: ${{ vars.CITIES_SKYLINES_DIR }}
-        run: |
-          chmod +x scripts/package.sh
-          scripts/package.sh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
