@@ -256,6 +256,7 @@ namespace FreeRoam
                 float dy = y + 0.5f - half;
                 for (int ox = -stamp; ox <= stamp; ox++)
                 {
+                    if (ox * ox + oy * oy > stamp * stamp + 1) continue;
                     int x = px + ox;
                     if (x < 0 || x >= Size) continue;
                     float dx = x + 0.5f - half;

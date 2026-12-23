@@ -8,6 +8,7 @@ namespace FreeRoam
 {
     /// <summary>
     /// A* route search over the city's road network, used for the waypoint line on the map.
+    /// Tries several nearby nodes so highways, interchanges and one-way roads still resolve.
     /// </summary>
     public static class RouteFinder
     {
@@ -15,6 +16,7 @@ namespace FreeRoam
         private const float MaxSpeedEstimate = 50f;
         private const float CellSize = 64f;
         private const int GridRes = 270;
+        private const int MaxCandidates = 3;
 
         public static bool FindRoute(Vector3 start, Vector3 target, out List<Vector3> points, out float distance)
         {
@@ -23,10 +25,52 @@ namespace FreeRoam
             NetManager nm = Singleton<NetManager>.instance;
             if (nm == null) return false;
 
-            ushort startNode;
-            ushort targetNode;
-            if (!TryFindNearestNode(nm, start, out startNode)) return false;
-            if (!TryFindNearestNode(nm, target, out targetNode)) return false;
+            List<ushort> starts = FindNearestNodes(nm, start);
+            List<ushort> targets = FindNearestNodes(nm, target);
+            if (starts.Count == 0 || targets.Count == 0) return false;
+
+            HashSet<ushort> targetSet = new HashSet<ushort>(targets);
+            for (int i = 0; i < starts.Count; i++)
+            {
+                List<ushort> nodePath;
+                List<ushort> segmentPath;
+                if (!TryAStar(nm, starts[i], targetSet, out nodePath, out segmentPath)) continue;
+
+                points = new List<Vector3>();
+                points.Add(start);
+                ushort first = nodePath[0];
+                ushort last = nodePath[nodePath.Count - 1];
+                distance = Vector3.Distance(start, nm.m_nodes.m_buffer[first].m_position);
+
+                for (int step = 0; step < segmentPath.Count; step++)
+                {
+                    ushort segmentId = segmentPath[step];
+                    ushort fromNode = nodePath[step];
+                    NetSegment segment = nm.m_segments.m_buffer[segmentId];
+                    distance += segment.m_averageLength;
+                    try
+                    {
+                        Bezier3 bezier = segment.GenerateBezier(segmentId, fromNode);
+                        for (int k = 1; k <= 8; k++) points.Add(bezier.Position(k / 8f));
+                    }
+                    catch
+                    {
+                        points.Add(nm.m_nodes.m_buffer[nodePath[step + 1]].m_position);
+                    }
+                }
+
+                distance += Vector3.Distance(nm.m_nodes.m_buffer[last].m_position, target);
+                points.Add(target);
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets,
+            out List<ushort> nodePath, out List<ushort> segmentPath)
+        {
+            nodePath = null;
+            segmentPath = null;
 
             Dictionary<ushort, float> gScore = new Dictionary<ushort, float>();
             Dictionary<ushort, ushort> cameFrom = new Dictionary<ushort, ushort>();
@@ -36,16 +80,16 @@ namespace FreeRoam
 
             gScore[startNode] = 0f;
             open.Push(startNode, 0f);
-            bool found = startNode == targetNode;
+            ushort reached = 0;
             int iterations = 0;
 
-            while (!found && open.Count > 0 && iterations++ < MaxIterations)
+            while (open.Count > 0 && iterations++ < MaxIterations)
             {
                 ushort current = open.Pop();
                 if (!closed.Add(current)) continue;
-                if (current == targetNode)
+                if (targets.Contains(current))
                 {
-                    found = true;
+                    reached = current;
                     break;
                 }
 
@@ -75,57 +119,42 @@ namespace FreeRoam
                     gScore[other] = candidate;
                     cameFrom[other] = current;
                     cameFromSegment[other] = segmentId;
-                    open.Push(other, candidate + Heuristic(nm, other, targetNode));
+                    open.Push(other, candidate + Heuristic(nm, other, targets));
                 }
             }
 
-            if (!found) return false;
+            if (reached == 0) return false;
 
-            List<ushort> nodePath = new List<ushort>();
-            ushort walk = targetNode;
-            nodePath.Add(walk);
+            List<ushort> nodes = new List<ushort>();
+            List<ushort> segments = new List<ushort>();
+            ushort walk = reached;
+            nodes.Add(walk);
             int guard = 0;
-            while (walk != startNode && cameFrom.ContainsKey(walk) && guard++ < 100000)
+            while (walk != startNode && cameFrom.ContainsKey(walk) && guard++ < 200000)
             {
+                segments.Add(cameFromSegment[walk]);
                 walk = cameFrom[walk];
-                nodePath.Add(walk);
+                nodes.Add(walk);
             }
             if (walk != startNode) return false;
-            nodePath.Reverse();
-
-            points = new List<Vector3>();
-            points.Add(start);
-            distance = Vector3.Distance(start, nm.m_nodes.m_buffer[startNode].m_position);
-
-            for (int i = 1; i < nodePath.Count; i++)
-            {
-                ushort previous = nodePath[i - 1];
-                ushort current = nodePath[i];
-                ushort segmentId;
-                if (!cameFromSegment.TryGetValue(current, out segmentId)) continue;
-                NetSegment segment = nm.m_segments.m_buffer[segmentId];
-                distance += segment.m_averageLength;
-                try
-                {
-                    Bezier3 bezier = segment.GenerateBezier(segmentId, previous);
-                    for (int k = 1; k <= 8; k++) points.Add(bezier.Position(k / 8f));
-                }
-                catch
-                {
-                    points.Add(nm.m_nodes.m_buffer[current].m_position);
-                }
-            }
-
-            distance += Vector3.Distance(nm.m_nodes.m_buffer[targetNode].m_position, target);
-            points.Add(target);
+            nodes.Reverse();
+            segments.Reverse();
+            nodePath = nodes;
+            segmentPath = segments;
             return true;
         }
 
-        private static float Heuristic(NetManager nm, ushort node, ushort targetNode)
+        private static float Heuristic(NetManager nm, ushort node, HashSet<ushort> targets)
         {
-            Vector3 a = nm.m_nodes.m_buffer[node].m_position;
-            Vector3 b = nm.m_nodes.m_buffer[targetNode].m_position;
-            return Vector3.Distance(a, b) / MaxSpeedEstimate;
+            Vector3 p = nm.m_nodes.m_buffer[node].m_position;
+            float best = float.MaxValue;
+            foreach (ushort target in targets)
+            {
+                Vector3 q = nm.m_nodes.m_buffer[target].m_position;
+                float d = (p - q).sqrMagnitude;
+                if (d < best) best = d;
+            }
+            return Mathf.Sqrt(best) / MaxSpeedEstimate;
         }
 
         private static bool IsDirectionAllowed(NetInfo info, bool fromStart)
@@ -150,46 +179,55 @@ namespace FreeRoam
             return fromStart ? forward > 0 : backward > 0;
         }
 
-        private static bool TryFindNearestNode(NetManager nm, Vector3 point, out ushort node)
+        /// <summary>Nearest car-accessible nodes, closest first, searching outward until found.</summary>
+        private static List<ushort> FindNearestNodes(NetManager nm, Vector3 point)
         {
-            node = 0;
-            float best = float.MaxValue;
+            Dictionary<ushort, float> found = new Dictionary<ushort, float>();
             int cx = Mathf.Clamp((int)(point.x / CellSize + GridRes * 0.5f), 0, GridRes - 1);
             int cz = Mathf.Clamp((int)(point.z / CellSize + GridRes * 0.5f), 0, GridRes - 1);
-            const int cellRadius = 2;
-            for (int gz = Mathf.Max(0, cz - cellRadius); gz <= Mathf.Min(GridRes - 1, cz + cellRadius); gz++)
+            int[] radii = { 1, 2, 4, 8, 12 };
+
+            for (int r = 0; r < radii.Length; r++)
             {
-                for (int gx = Mathf.Max(0, cx - cellRadius); gx <= Mathf.Min(GridRes - 1, cx + cellRadius); gx++)
+                int cellRadius = radii[r];
+                for (int gz = Mathf.Max(0, cz - cellRadius); gz <= Mathf.Min(GridRes - 1, cz + cellRadius); gz++)
                 {
-                    ushort id = nm.m_segmentGrid[gz * GridRes + gx];
-                    int guard = 0;
-                    while (id != 0 && guard++ < 36864)
+                    for (int gx = Mathf.Max(0, cx - cellRadius); gx <= Mathf.Min(GridRes - 1, cx + cellRadius); gx++)
                     {
-                        NetSegment segment = nm.m_segments.m_buffer[id];
-                        if ((segment.m_flags & NetSegment.Flags.Created) != 0 &&
-                            (segment.m_flags & (NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed)) == 0)
+                        ushort id = nm.m_segmentGrid[gz * GridRes + gx];
+                        int guard = 0;
+                        while (id != 0 && guard++ < 36864)
                         {
-                            ConsiderNode(nm, segment.m_startNode, point, ref best, ref node);
-                            ConsiderNode(nm, segment.m_endNode, point, ref best, ref node);
+                            NetSegment segment = nm.m_segments.m_buffer[id];
+                            if ((segment.m_flags & NetSegment.Flags.Created) != 0 &&
+                                (segment.m_flags & (NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed)) == 0)
+                            {
+                                ConsiderNode(nm, segment.m_startNode, point, found);
+                                ConsiderNode(nm, segment.m_endNode, point, found);
+                            }
+                            id = segment.m_nextGridSegment;
                         }
-                        id = segment.m_nextGridSegment;
                     }
                 }
+                if (found.Count >= MaxCandidates) break;
             }
-            return node != 0;
+
+            List<KeyValuePair<ushort, float>> sorted = new List<KeyValuePair<ushort, float>>(found);
+            sorted.Sort(delegate(KeyValuePair<ushort, float> a, KeyValuePair<ushort, float> b) { return a.Value.CompareTo(b.Value); });
+            List<ushort> result = new List<ushort>();
+            for (int i = 0; i < sorted.Count && i < MaxCandidates; i++) result.Add(sorted[i].Key);
+            return result;
         }
 
-        private static void ConsiderNode(NetManager nm, ushort candidate, Vector3 point, ref float best, ref ushort node)
+        private static void ConsiderNode(NetManager nm, ushort candidate, Vector3 point, Dictionary<ushort, float> found)
         {
             if (candidate == 0) return;
+            if (found.ContainsKey(candidate)) return;
             Vector3 pos = nm.m_nodes.m_buffer[candidate].m_position;
-            float dx = pos.x - point.x;
-            float dz = pos.z - point.z;
-            float d = dx * dx + dz * dz;
-            if (d >= best) return;
+            // Full 3D distance so a node on a bridge deck wins over one directly underneath.
+            float d = (pos - point).sqrMagnitude;
             if (!NodeHasCarSegment(nm, candidate)) return;
-            best = d;
-            node = candidate;
+            found[candidate] = d;
         }
 
         private static bool NodeHasCarSegment(NetManager nm, ushort nodeId)

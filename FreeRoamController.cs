@@ -71,7 +71,6 @@ namespace FreeRoam
         private float routeDistance;
         private Vector3 routeOrigin;
         private float nextRouteUpdate;
-        private GameObject waypointObject;
         private const float MaxForwardSpeed = 55f;   // ~92 km/h in game units
         private const float MaxReverseSpeed = 18f;
         private const float CarAccel = 14f;
@@ -601,7 +600,6 @@ namespace FreeRoam
             hasWaypoint = true;
             radialMap.HasWaypoint = true;
             radialMap.Waypoint = waypoint;
-            ShowWaypointMarker();
             RecomputeRoute(true);
             Debug.Log("[FreeRoam] Waypoint set at " + waypoint);
             ResumeFromWaypoint();
@@ -615,7 +613,6 @@ namespace FreeRoam
             routeDistance = 0f;
             radialMap.HasWaypoint = false;
             radialMap.Route = null;
-            HideWaypointMarker();
             if (announce) ShowMessage("Waypoint cleared.");
         }
 
@@ -639,27 +636,6 @@ namespace FreeRoam
                 radialMap.Route = null;
                 if (announce) ShowMessage("No road route found to that spot.");
             }
-        }
-
-        private void ShowWaypointMarker()
-        {
-            if (waypointObject == null)
-            {
-                waypointObject = new GameObject("FreeRoamWaypoint");
-                waypointObject.transform.SetParent(transform, false);
-                Material mat = VisualUtil.CreateMaterial(new Color(1f, 0.35f, 0.8f, 1f), null);
-                VisualUtil.CreatePrimitivePart(waypointObject.transform, PrimitiveType.Cube, "Beam",
-                    new Vector3(0f, 18f, 0f), new Vector3(0.6f, 36f, 0.6f), Quaternion.identity, mat);
-                VisualUtil.CreatePrimitivePart(waypointObject.transform, PrimitiveType.Cylinder, "Base",
-                    new Vector3(0f, 0.15f, 0f), new Vector3(6f, 0.15f, 6f), Quaternion.identity, mat);
-            }
-            waypointObject.transform.position = waypoint;
-            waypointObject.SetActive(true);
-        }
-
-        private void HideWaypointMarker()
-        {
-            if (waypointObject != null) waypointObject.SetActive(false);
         }
 
         private void HandleModeKeys()
