@@ -8,7 +8,17 @@ namespace FreeRoam
 {
     public class Mod : LoadingExtensionBase, IUserMod
     {
+        internal const string SettingsFileName = "FreeRoamSettings";
+        private static SettingsFile settingsFile;
+        private static SavedBool returnToExitPosition;
+
         private static GameObject controllerObject;
+
+        /// <summary>Keep the game camera at the exit location instead of the entry location.</summary>
+        public static bool ReturnToExitPosition
+        {
+            get { return returnToExitPosition == null || returnToExitPosition.value; }
+        }
 
         public string Name
         {
@@ -22,7 +32,40 @@ namespace FreeRoam
 
         public void OnEnabled()
         {
+            EnsureSettings();
             HarmonyHelper.DoOnHarmonyReady(Patches.Apply);
+        }
+
+        private static void EnsureSettings()
+        {
+            if (returnToExitPosition != null) return;
+            try
+            {
+                settingsFile = new SettingsFile();
+                settingsFile.fileName = SettingsFileName;
+                GameSettings.AddSettingsFile(settingsFile);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[FreeRoam] Could not load settings file: " + e.Message);
+            }
+            returnToExitPosition = new SavedBool("returnCameraToExit", SettingsFileName, true, true);
+        }
+
+        public void OnSettingsUI(UIHelperBase helper)
+        {
+            EnsureSettings();
+            UIHelperBase group = helper.AddGroup("Free Roam");
+            group.AddCheckbox("Return the camera to where Free Roam was exited", ReturnToExitPosition, OnReturnToExitChanged);
+            group.AddSpace(8);
+            group.AddButton("Open the controls list", delegate { Debug.Log("[FreeRoam] F5 start, Tab drive/walk, E enter car, V view, H HUD, R reset, Esc exit."); });
+        }
+
+        private void OnReturnToExitChanged(bool value)
+        {
+            if (returnToExitPosition != null) returnToExitPosition.value = value;
+            try { GameSettings.SaveAll(); }
+            catch (Exception e) { Debug.LogWarning("[FreeRoam] Could not save settings: " + e.Message); }
         }
 
         public void OnDisabled()

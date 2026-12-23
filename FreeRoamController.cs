@@ -334,6 +334,8 @@ namespace FreeRoam
             {
                 return;
             }
+            // Remember where the player actually is when leaving, so the camera can stay there.
+            Vector3 exitFocus = driving ? vehiclePos : playerPos;
             active = false;
             driving = false;
             vehiclePromptOpen = false;
@@ -353,16 +355,33 @@ namespace FreeRoam
                 }
                 hasVehicle = false;
 
+                bool returnToExit = Mod.ReturnToExitPosition;
                 if (gameCamera != null)
                 {
                     gameCamera.rect = savedCamRect;
                     gameCamera.fieldOfView = savedFov;
                     gameCamera.nearClipPlane = savedNear;
-                    gameCamera.transform.position = savedCamPos;
-                    gameCamera.transform.rotation = savedCamRot;
+                    if (!returnToExit)
+                    {
+                        gameCamera.transform.position = savedCamPos;
+                        gameCamera.transform.rotation = savedCamRot;
+                    }
                 }
                 if (cameraController != null)
                 {
+                    if (returnToExit)
+                    {
+                        // Keep the current view angle/zoom but focus the camera on the exit spot.
+                        float focusY = Ground.SampleAt(exitFocus.x, exitFocus.z, exitFocus.y + 1f, 3.5f, 6f).height;
+                        Vector3 focus = new Vector3(exitFocus.x, focusY, exitFocus.z);
+                        Vector3 oldTarget = cameraController.m_targetPosition;
+                        Vector3 delta = focus - oldTarget;
+                        delta.y = 0f;
+                        cameraController.m_targetPosition = oldTarget + delta;
+                        cameraController.m_currentPosition += delta;
+                        cameraController.m_targetHeight = focusY;
+                        cameraController.m_currentHeight = focusY;
+                    }
                     cameraController.enabled = savedCameraControllerEnabled;
                 }
                 if (uiCamera != null)

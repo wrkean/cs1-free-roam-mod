@@ -31,6 +31,15 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 | `H` | Show / hide the HUD |
 | `Esc` | Cancel start selection / exit Free Roam |
 
+## Settings
+
+The mod's options are available in the game's **Content Manager → Mods** settings
+for *Free Roam*:
+
+- **Return the camera to where Free Roam was exited** (default on) — when enabled the
+  game camera stays at the spot where you left Free Roam. Disable it to jump back to
+  where you entered Free Roam instead.
+
 ## Build
 
 Requires the .NET SDK and Cities: Skylines.
