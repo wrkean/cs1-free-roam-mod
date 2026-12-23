@@ -12,6 +12,7 @@ namespace FreeRoam
         private static SettingsFile settingsFile;
         private static SavedBool returnToExitPosition;
         private static SavedFloat engineVolume;
+        private static SavedFloat mapRefreshRate;
 
         private static GameObject controllerObject;
 
@@ -19,6 +20,12 @@ namespace FreeRoam
         public static bool ReturnToExitPosition
         {
             get { return returnToExitPosition == null || returnToExitPosition.value; }
+        }
+
+        /// <summary>How often the radial minimap redraws, in Hz.</summary>
+        public static float MapRefreshRate
+        {
+            get { return mapRefreshRate == null ? 5f : Mathf.Clamp(mapRefreshRate.value, 1f, 20f); }
         }
 
         /// <summary>Engine volume multiplier (0..1) for the driven vehicle.</summary>
@@ -58,6 +65,7 @@ namespace FreeRoam
             }
             returnToExitPosition = new SavedBool("returnCameraToExit", SettingsFileName, true, true);
             engineVolume = new SavedFloat("engineVolume", SettingsFileName, 0.7f, true);
+            mapRefreshRate = new SavedFloat("mapRefreshRate", SettingsFileName, 5f, true);
         }
 
         public void OnSettingsUI(UIHelperBase helper)
@@ -66,6 +74,7 @@ namespace FreeRoam
             UIHelperBase group = helper.AddGroup("Free Roam");
             group.AddCheckbox("Return the camera to where Free Roam was exited", ReturnToExitPosition, OnReturnToExitChanged);
             group.AddSlider("Engine volume", 0f, 1f, 0.05f, EngineVolume, OnEngineVolumeChanged);
+            group.AddSlider("Minimap refresh rate (Hz)", 1f, 20f, 1f, MapRefreshRate, OnMapRefreshRateChanged);
             group.AddSpace(8);
             group.AddButton("Open the controls list", delegate { Debug.Log("[FreeRoam] F5 start, Tab drive/walk, E enter car, V view, H HUD, R reset, Esc exit."); });
         }
@@ -73,6 +82,13 @@ namespace FreeRoam
         private void OnEngineVolumeChanged(float value)
         {
             if (engineVolume != null) engineVolume.value = Mathf.Clamp01(value);
+            try { GameSettings.SaveAll(); }
+            catch (Exception e) { Debug.LogWarning("[FreeRoam] Could not save settings: " + e.Message); }
+        }
+
+        private void OnMapRefreshRateChanged(float value)
+        {
+            if (mapRefreshRate != null) mapRefreshRate.value = Mathf.Clamp(value, 1f, 20f);
             try { GameSettings.SaveAll(); }
             catch (Exception e) { Debug.LogWarning("[FreeRoam] Could not save settings: " + e.Message); }
         }

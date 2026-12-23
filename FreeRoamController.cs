@@ -64,6 +64,13 @@ namespace FreeRoam
         private const float NearbyVehicleRadius = 40f;
         private VehicleAudio vehicleAudio;
         private RadialMap radialMap = new RadialMap();
+        private bool hasWaypoint;
+        private Vector3 waypoint;
+        private List<Vector3> route;
+        private float routeDistance;
+        private Vector3 routeOrigin;
+        private float nextRouteUpdate;
+        private GameObject waypointObject;
         private const float MaxForwardSpeed = 55f;   // ~92 km/h in game units
         private const float MaxReverseSpeed = 18f;
         private const float CarAccel = 14f;
@@ -168,6 +175,13 @@ namespace FreeRoam
             HandleModeKeys();
 
             radialMap.Update(driving ? vehiclePos : playerPos, driving ? vehicleYaw : cameraYaw);
+
+            if (hasWaypoint && Time.unscaledTime >= nextRouteUpdate &&
+                (route == null || (playerPos - routeOrigin).sqrMagnitude > 2500f))
+            {
+                nextRouteUpdate = Time.unscaledTime + 2f;
+                RecomputeRoute(false);
+            }
         }
 
         private bool CanEnter()
@@ -352,6 +366,7 @@ namespace FreeRoam
             // Remember where the player actually is when leaving, so the camera can stay there.
             Vector3 exitFocus = driving ? vehiclePos : playerPos;
             if (vehicleAudio != null) vehicleAudio.Stop();
+            ClearWaypoint(false);
             active = false;
             driving = false;
             vehiclePromptOpen = false;
@@ -500,8 +515,94 @@ namespace FreeRoam
             }
         }
 
+        private void SetWaypointAtCrosshair()
+        {
+            if (gameCamera == null) return;
+            Ray ray = gameCamera.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f));
+            Vector3 hit;
+            if (!Ground.TryRaycastGround(ray, out hit))
+            {
+                ShowMessage("Cannot place a waypoint there.");
+                return;
+            }
+            waypoint = hit;
+            hasWaypoint = true;
+            radialMap.HasWaypoint = true;
+            radialMap.Waypoint = waypoint;
+            ShowWaypointMarker();
+            RecomputeRoute(true);
+            if (route != null) ShowMessage("Waypoint set: " + Mathf.RoundToInt(routeDistance) + " m by road.");
+            else ShowMessage("Waypoint set, but no road route was found.");
+            Debug.Log("[FreeRoam] Waypoint set at " + waypoint);
+        }
+
+        private void ClearWaypoint(bool announce)
+        {
+            if (!hasWaypoint) return;
+            hasWaypoint = false;
+            route = null;
+            routeDistance = 0f;
+            radialMap.HasWaypoint = false;
+            radialMap.Route = null;
+            HideWaypointMarker();
+            if (announce) ShowMessage("Waypoint cleared.");
+        }
+
+        private void RecomputeRoute(bool announce)
+        {
+            if (!hasWaypoint) return;
+            Vector3 from = driving ? vehiclePos : playerPos;
+            List<Vector3> points;
+            float distance;
+            if (RouteFinder.FindRoute(from, waypoint, out points, out distance))
+            {
+                route = points;
+                routeDistance = distance;
+                routeOrigin = from;
+                radialMap.Route = route;
+                if (announce) ShowMessage("Route found: " + Mathf.RoundToInt(distance) + " m.");
+            }
+            else
+            {
+                route = null;
+                radialMap.Route = null;
+                if (announce) ShowMessage("No road route found to that spot.");
+            }
+        }
+
+        private void ShowWaypointMarker()
+        {
+            if (waypointObject == null)
+            {
+                waypointObject = new GameObject("FreeRoamWaypoint");
+                waypointObject.transform.SetParent(transform, false);
+                Material mat = VisualUtil.CreateMaterial(new Color(1f, 0.35f, 0.8f, 1f), null);
+                VisualUtil.CreatePrimitivePart(waypointObject.transform, PrimitiveType.Cube, "Beam",
+                    new Vector3(0f, 18f, 0f), new Vector3(0.6f, 36f, 0.6f), Quaternion.identity, mat);
+                VisualUtil.CreatePrimitivePart(waypointObject.transform, PrimitiveType.Cylinder, "Base",
+                    new Vector3(0f, 0.15f, 0f), new Vector3(6f, 0.15f, 6f), Quaternion.identity, mat);
+            }
+            waypointObject.transform.position = waypoint;
+            waypointObject.SetActive(true);
+        }
+
+        private void HideWaypointMarker()
+        {
+            if (waypointObject != null) waypointObject.SetActive(false);
+        }
+
         private void HandleModeKeys()
         {
+            if (Input.GetKeyDown(KeyCode.G))
+            {
+                SetWaypointAtCrosshair();
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.Backspace))
+            {
+                ClearWaypoint(true);
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.H))
             {
                 hudVisible = !hudVisible;
@@ -1287,23 +1388,23 @@ namespace FreeRoam
 
             // Controls panel (top-left).
             float panelW = 500f;
-            float panelH = driving ? 156f : 184f;
+            float panelH = driving ? 184f : 212f;
             Rect panel = new Rect(24f, 24f, panelW, panelH);
             GUI.Box(panel, GUIContent.none, panelStyle);
             GUI.Label(new Rect(panel.x + 16f, panel.y + 10f, panelW - 32f, 30f), "FREE ROAM", titleStyle);
             string controls;
             if (driving)
             {
-                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  HUD     M  map\nTab  exit car and walk     F5 / Esc  exit Free Roam";
+                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  HUD     M  map\nG  set waypoint     Backspace  clear waypoint\nTab  exit car and walk     F5 / Esc  exit Free Roam";
             }
             else
             {
-                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nH  HUD     M  map     F5 / Esc  exit Free Roam";
+                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nG  set waypoint     Backspace  clear waypoint\nH  HUD     M  map     F5 / Esc  exit Free Roam";
             }
             GUI.Label(new Rect(panel.x + 16f, panel.y + 42f, panelW - 32f, panelH - 48f), controls, textStyle);
 
             // Mode / speed panel (bottom-center).
-            float modeW = 520f;
+            float modeW = 640f;
             float modeH = 66f;
             Rect modeRect = new Rect(w * 0.5f - modeW * 0.5f, h - modeH - 26f, modeW, modeH);
             GUI.Box(modeRect, GUIContent.none, panelStyle);
@@ -1317,6 +1418,10 @@ namespace FreeRoam
             else
             {
                 modeText = "WALKING   |   " + viewLabel;
+            }
+            if (hasWaypoint)
+            {
+                modeText += route != null ? "   |   WP " + Mathf.RoundToInt(routeDistance) + " m" : "   |   WP ?";
             }
             GUI.Label(modeRect, modeText, modeStyle);
 

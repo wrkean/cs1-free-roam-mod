@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ColossalFramework;
 using ColossalFramework.Math;
 using UnityEngine;
@@ -14,13 +15,18 @@ namespace FreeRoam
         private const float RadiusMeters = 220f;
         private const float CellSize = 64f;
         private const int GridRes = 270;
-        private const float RebuildInterval = 0.2f;
+
 
         private static readonly Color Background = new Color(0.03f, 0.05f, 0.08f, 0.72f);
         private static readonly Color RoadColor = new Color(0.85f, 0.87f, 0.9f, 0.95f);
         private static readonly Color PathColor = new Color(0.55f, 0.6f, 0.66f, 0.8f);
+        private static readonly Color RouteColor = new Color(0.2f, 0.7f, 1f, 1f);
+        private static readonly Color WaypointColor = new Color(1f, 0.35f, 0.8f, 1f);
 
         public bool Visible = true;
+        public List<Vector3> Route;
+        public bool HasWaypoint;
+        public Vector3 Waypoint;
 
         private Texture2D texture;
         private Texture2D ringTexture;
@@ -33,7 +39,8 @@ namespace FreeRoam
         {
             if (!Visible) return;
             if (Time.unscaledTime < nextBuild) return;
-            nextBuild = Time.unscaledTime + RebuildInterval;
+            float hz = Mathf.Clamp(Mod.MapRefreshRate, 1f, 20f);
+            nextBuild = Time.unscaledTime + 1f / hz;
             Build(center, yaw);
         }
 
@@ -125,17 +132,43 @@ namespace FreeRoam
                     {
                         NetSegment seg = nm.m_segments.m_buffer[id];
                         ushort next = seg.m_nextGridSegment;
-                        DrawSegment(id, ref seg, center, cos, sin, scale, half, radiusPx);
+                        DrawSegment(nm, id, ref seg, center, cos, sin, scale, half, radiusPx);
                         id = next;
                     }
                 }
             }
 
+            DrawRoute(center, cos, sin, scale, half, radiusPx);
+
             texture.SetPixels(pixels);
             texture.Apply(false);
         }
 
-        private void DrawSegment(ushort id, ref NetSegment seg, Vector3 center, float cos, float sin, float scale, float half, float radiusPx)
+        private void DrawRoute(Vector3 center, float cos, float sin, float scale, float half, float radiusPx)
+        {
+            if (Route != null && Route.Count > 1)
+            {
+                Vector2 prev = Project(Route[0], center, cos, sin, scale, half);
+                for (int i = 1; i < Route.Count; i++)
+                {
+                    Vector2 cur = Project(Route[i], center, cos, sin, scale, half);
+                    DrawLine(prev, cur, 2.5f, RouteColor, half, radiusPx);
+                    prev = cur;
+                }
+            }
+            if (HasWaypoint)
+            {
+                Vector2 p = Project(Waypoint, center, cos, sin, scale, half);
+                StampAt(p, 4, WaypointColor, half, radiusPx);
+                for (int i = 0; i < 16; i++)
+                {
+                    float a = i * Mathf.PI * 2f / 16f;
+                    StampAt(p + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 8f, 1, WaypointColor, half, radiusPx);
+                }
+            }
+        }
+
+        private void DrawSegment(NetManager nm, ushort id, ref NetSegment seg, Vector3 center, float cos, float sin, float scale, float half, float radiusPx)
         {
             if ((seg.m_flags & NetSegment.Flags.Created) == 0) return;
             if ((seg.m_flags & (NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed)) != 0) return;
@@ -176,6 +209,16 @@ namespace FreeRoam
                 DrawLine(prev, cur, widthPx, color, half, radiusPx);
                 prev = cur;
             }
+
+            // Fill the junction gaps left between adjacent segment centre lines.
+            int stamp = Mathf.Max(1, Mathf.RoundToInt(widthPx * 0.6f));
+            StampAt(Project(nm.m_nodes.m_buffer[seg.m_startNode].m_position, center, cos, sin, scale, half), stamp, color, half, radiusPx);
+            StampAt(Project(nm.m_nodes.m_buffer[seg.m_endNode].m_position, center, cos, sin, scale, half), stamp, color, half, radiusPx);
+        }
+
+        private void StampAt(Vector2 point, int stamp, Color color, float half, float radiusPx)
+        {
+            Stamp(Mathf.RoundToInt(point.x), Mathf.RoundToInt(point.y), stamp, color, half, radiusPx);
         }
 
         private static Vector2 Project(Vector3 world, Vector3 center, float cos, float sin, float scale, float half)
