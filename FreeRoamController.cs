@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ColossalFramework;
 using ColossalFramework.UI;
 using UnityEngine;
@@ -52,6 +53,12 @@ namespace FreeRoam
         // Driving state.
         private VehicleRig vehicle;
         private bool hasVehicle;
+        private VehicleInfo selectedVehiclePrefab;
+        private bool choosingCar;
+        private List<VehicleRig.VehicleOption> carOptions;
+        private int carPickerIndex;
+        private int carPickerScroll;
+        private const int CarPickerRows = 10;
         private Vector3 vehiclePos;
         private Quaternion vehicleRotation = Quaternion.identity;
         private float vehicleYaw;
@@ -82,6 +89,13 @@ namespace FreeRoam
         private GUIStyle modeStyle;
         private GUIStyle speedStyle;
         private Texture2D panelTexture;
+        private Texture2D rowTexture;
+        private Texture2D rowHoverTexture;
+        private Texture2D rowSelectedTexture;
+        private GUIStyle rowStyle;
+        private GUIStyle rowSelectedStyle;
+        private GUIStyle smallButtonStyle;
+        private GUIStyle hintStyle;
 
         private void Awake()
         {
@@ -112,6 +126,12 @@ namespace FreeRoam
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0.0001f) dt = 0.016f;
+
+            if (choosingCar)
+            {
+                UpdateCarPickerInput();
+                return;
+            }
 
             if (Input.GetKeyDown(KeyCode.F5) || Input.GetKeyDown(KeyCode.Escape))
             {
@@ -292,6 +312,7 @@ namespace FreeRoam
             }
             active = false;
             driving = false;
+            choosingCar = false;
 
             try
             {
@@ -375,6 +396,11 @@ namespace FreeRoam
 
         private void HandleModeKeys()
         {
+            if (Input.GetKeyDown(KeyCode.C))
+            {
+                OpenCarPicker();
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.Tab))
             {
                 if (driving)
@@ -720,28 +746,24 @@ namespace FreeRoam
 
         private void SpawnAndEnterVehicle()
         {
-            float yawRad = playerYaw * Mathf.Deg2Rad;
-            float spawnX = playerPos.x + Mathf.Sin(yawRad) * 11f;
-            float spawnZ = playerPos.z + Mathf.Cos(yawRad) * 11f;
-            bool onRoad;
-            Vector3 sp = Ground.FindSpawn(spawnX, spawnZ, true, out onRoad);
-            float dx = sp.x - playerPos.x;
-            float dz = sp.z - playerPos.z;
-            if (dx * dx + dz * dz > 45f * 45f)
-            {
-                // Nearest road is too far from the player: spawn the car right here on land.
-                sp = Ground.FindSpawn(spawnX, spawnZ, false, out onRoad);
-            }
+            // Spawn exactly at the character's position (snapped to the ground if airborne).
+            Vector3 sp = playerPos;
+            Ground.Sample ground = Ground.SampleAt(playerPos.x, playerPos.z, playerPos.y + 1.5f, 2.5f, 3f);
+            if (!ground.IsDeepWater) sp.y = ground.height;
 
             if (vehicle == null)
             {
-                vehicle = new VehicleRig(this);
+                vehicle = new VehicleRig(this, selectedVehiclePrefab);
                 if (!vehicle.Create())
                 {
                     ShowMessage("Could not create a vehicle.");
                     vehicle = null;
                     return;
                 }
+            }
+            if (selectedVehiclePrefab == null && vehicle.Prefab != null)
+            {
+                selectedVehiclePrefab = vehicle.Prefab;
             }
             hasVehicle = true;
             vehiclePos = sp;
@@ -753,7 +775,137 @@ namespace FreeRoam
             vehicle.SetTransform(vehiclePos, vehicleRotation);
             vehicle.UpdateVisuals(0f, wheelDistance, 0f, true, true);
             EnterDriving();
-            ShowMessage(onRoad ? "Car spawned on the nearest road." : "Car spawned nearby.");
+            ShowMessage("Car spawned at your position.");
+        }
+
+        private void OpenCarPicker()
+        {
+            carOptions = VehicleRig.GetCarOptions();
+            if (carOptions == null || carOptions.Count == 0)
+            {
+                ShowMessage("No drivable vehicles found in the game.");
+                return;
+            }
+            choosingCar = true;
+            carPickerIndex = 0;
+            carPickerScroll = 0;
+            VehicleInfo current = vehicle != null ? vehicle.Prefab : null;
+            if (current == null) current = selectedVehiclePrefab;
+            if (current != null)
+            {
+                for (int i = 0; i < carOptions.Count; i++)
+                {
+                    if (carOptions[i].info == current)
+                    {
+                        carPickerIndex = i;
+                        break;
+                    }
+                }
+            }
+            EnsureCarPickerVisible();
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            message = string.Empty;
+            messageUntil = 0f;
+            Debug.Log("[FreeRoam] Car picker opened (" + carOptions.Count + " types).");
+        }
+
+        private void CloseCarPicker()
+        {
+            if (!choosingCar) return;
+            choosingCar = false;
+            if (active)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+        }
+
+        private void EnsureCarPickerVisible()
+        {
+            if (carOptions == null || carOptions.Count == 0) return;
+            int maxScroll = Mathf.Max(0, carOptions.Count - CarPickerRows);
+            carPickerScroll = Mathf.Clamp(carPickerScroll, 0, maxScroll);
+            if (carPickerIndex < carPickerScroll) carPickerScroll = carPickerIndex;
+            if (carPickerIndex >= carPickerScroll + CarPickerRows) carPickerScroll = carPickerIndex - CarPickerRows + 1;
+            carPickerScroll = Mathf.Clamp(carPickerScroll, 0, maxScroll);
+        }
+
+        private void MoveCarPicker(int delta)
+        {
+            if (carOptions == null || carOptions.Count == 0) return;
+            carPickerIndex = (carPickerIndex + delta) % carOptions.Count;
+            if (carPickerIndex < 0) carPickerIndex += carOptions.Count;
+            EnsureCarPickerVisible();
+        }
+
+        private void UpdateCarPickerInput()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.C))
+            {
+                CloseCarPicker();
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W)) MoveCarPicker(-1);
+            if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S)) MoveCarPicker(1);
+            if (Input.GetKeyDown(KeyCode.PageUp)) MoveCarPicker(-CarPickerRows);
+            if (Input.GetKeyDown(KeyCode.PageDown)) MoveCarPicker(CarPickerRows);
+            float wheel = Input.GetAxis("Mouse ScrollWheel");
+            if (wheel > 0.001f) MoveCarPicker(-1);
+            else if (wheel < -0.001f) MoveCarPicker(1);
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                CommitCarSelection();
+            }
+        }
+
+        private void CommitCarSelection()
+        {
+            if (!choosingCar || carOptions == null || carPickerIndex < 0 || carPickerIndex >= carOptions.Count) return;
+            VehicleRig.VehicleOption opt = carOptions[carPickerIndex];
+            selectedVehiclePrefab = opt.info;
+            bool wasDriving = driving;
+            Vector3 pos = wasDriving ? vehiclePos : playerPos;
+            float yaw = wasDriving ? vehicleYaw : playerYaw;
+            if (!wasDriving)
+            {
+                Ground.Sample s = Ground.SampleAt(pos.x, pos.z, pos.y + 1.5f, 2.5f, 3f);
+                if (!s.IsDeepWater) pos.y = s.height;
+            }
+
+            choosingCar = false;
+            if (active)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            if (vehicle != null)
+            {
+                vehicle.Cleanup();
+                vehicle = null;
+            }
+            vehicle = new VehicleRig(this, selectedVehiclePrefab);
+            if (!vehicle.Create())
+            {
+                vehicle = null;
+                hasVehicle = false;
+                driving = false;
+                if (character != null) character.SetVisible(true);
+                ShowMessage("Could not create that vehicle.");
+                return;
+            }
+            hasVehicle = true;
+            vehiclePos = pos;
+            vehicleYaw = yaw;
+            vehicleSpeed = 0f;
+            vehicleSteer = 0f;
+            vehicleRotation = Quaternion.Euler(0f, vehicleYaw, 0f);
+            vehicle.SetVisible(true);
+            vehicle.SetTransform(vehiclePos, vehicleRotation);
+            vehicle.UpdateVisuals(0f, wheelDistance, 0f, true, true);
+            EnterDriving();
+            ShowMessage("Vehicle: " + opt.displayName);
+            Debug.Log("[FreeRoam] Selected car type: " + opt.displayName);
         }
 
         private void EnterDriving()
@@ -928,6 +1080,41 @@ namespace FreeRoam
             modeStyle.fontStyle = FontStyle.Bold;
             modeStyle.alignment = TextAnchor.MiddleCenter;
             modeStyle.normal.textColor = Color.white;
+
+            rowTexture = MakeTexture(new Color(0.14f, 0.16f, 0.21f, 0.95f));
+            rowHoverTexture = MakeTexture(new Color(0.22f, 0.27f, 0.36f, 0.98f));
+            rowSelectedTexture = MakeTexture(new Color(0.18f, 0.42f, 0.68f, 0.98f));
+
+            rowStyle = new GUIStyle(GUI.skin.button);
+            rowStyle.border = new RectOffset(0, 0, 0, 0);
+            rowStyle.margin = new RectOffset(0, 0, 0, 0);
+            rowStyle.normal.background = rowTexture;
+            rowStyle.hover.background = rowHoverTexture;
+            rowStyle.active.background = rowSelectedTexture;
+            rowStyle.focused.background = rowTexture;
+            rowStyle.normal.textColor = new Color(0.92f, 0.94f, 0.97f);
+            rowStyle.hover.textColor = Color.white;
+            rowStyle.active.textColor = Color.white;
+            rowStyle.focused.textColor = new Color(0.92f, 0.94f, 0.97f);
+            rowStyle.alignment = TextAnchor.MiddleLeft;
+            rowStyle.fontSize = 16;
+            rowStyle.padding = new RectOffset(12, 8, 4, 4);
+
+            rowSelectedStyle = new GUIStyle(rowStyle);
+            rowSelectedStyle.normal.background = rowSelectedTexture;
+            rowSelectedStyle.hover.background = rowSelectedTexture;
+            rowSelectedStyle.active.background = rowSelectedTexture;
+            rowSelectedStyle.focused.background = rowSelectedTexture;
+            rowSelectedStyle.normal.textColor = Color.white;
+            rowSelectedStyle.hover.textColor = Color.white;
+            rowSelectedStyle.focused.textColor = Color.white;
+
+            smallButtonStyle = new GUIStyle(GUI.skin.button);
+            smallButtonStyle.fontSize = 14;
+
+            hintStyle = new GUIStyle(textStyle);
+            hintStyle.fontSize = 13;
+            hintStyle.alignment = TextAnchor.MiddleCenter;
         }
 
         private void OnGUI()
@@ -991,6 +1178,56 @@ namespace FreeRoam
                 centered.fontSize = 17;
                 GUI.Label(toast, message, centered);
             }
+
+            if (choosingCar)
+            {
+                DrawCarPickerGui(w, h);
+            }
+        }
+
+        private void DrawCarPickerGui(float w, float h)
+        {
+            if (carOptions == null || carOptions.Count == 0) return;
+
+            Color oldColor = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, 0.75f);
+            GUI.DrawTexture(new Rect(0f, 0f, w, h), panelTexture, ScaleMode.StretchToFill, true);
+            GUI.color = oldColor;
+
+            float panelW = Mathf.Min(w - 60f, 600f);
+            float panelH = 112f + CarPickerRows * 38f + 52f;
+            Rect panel = new Rect(w * 0.5f - panelW * 0.5f, h * 0.5f - panelH * 0.5f, panelW, panelH);
+            GUI.Box(panel, GUIContent.none, panelStyle);
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 12f, panelW - 140f, 30f), "CHOOSE CAR TYPE", titleStyle);
+            if (GUI.Button(new Rect(panel.x + panelW - 100f, panel.y + 16f, 80f, 28f), "Cancel", smallButtonStyle))
+            {
+                CloseCarPicker();
+                return;
+            }
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 48f, panelW - 40f, 22f), "Pick a vehicle from the game:", textStyle);
+
+            float listX = panel.x + 20f;
+            float listY = panel.y + 82f;
+            float rowW = panelW - 40f;
+            float rowH = 34f;
+            int end = Mathf.Min(carOptions.Count, carPickerScroll + CarPickerRows);
+            for (int i = carPickerScroll; i < end; i++)
+            {
+                int idx = i;
+                VehicleRig.VehicleOption opt = carOptions[i];
+                Rect rowRect = new Rect(listX, listY + (i - carPickerScroll) * 38f, rowW, rowH);
+                GUIStyle style = idx == carPickerIndex ? rowSelectedStyle : rowStyle;
+                string label = (idx + 1) + ".  " + opt.displayName;
+                if (GUI.Button(rowRect, label, style))
+                {
+                    carPickerIndex = idx;
+                    CommitCarSelection();
+                    return;
+                }
+            }
+
+            string footer = (carPickerIndex + 1) + " / " + carOptions.Count + "    Up/Down or mouse wheel: browse    Enter: select    Esc / C: cancel";
+            GUI.Label(new Rect(panel.x + 20f, panel.y + panelH - 42f, panelW - 40f, 24f), footer, hintStyle);
         }
 
         private void DrawStartSelectionGui(float w, float h)
