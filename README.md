@@ -112,7 +112,23 @@ $env:CITIES_SKYLINES_DIR = "C:\Program Files (x86)\Steam\steamapps\common\Cities
 ./scripts/package.ps1
 ```
 
-Attach the resulting zip to a GitHub Release manually when publishing a tag.
+Publishing a release is done manually:
+
+1. Update the version in `AssemblyInfo.cs` and commit it.
+2. Create and push a tag:
+   ```powershell
+   git tag -a vX.Y.Z -m "Free Roam X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+3. Build the zip (the version is read from `AssemblyInfo.cs` when not run in CI):
+   ```powershell
+   ./scripts/package.ps1
+   ```
+4. Create the release with the zip attached, either with the GitHub CLI:
+   ```powershell
+   gh release create vX.Y.Z dist/FreeRoam-vX.Y.Z.zip --title "Free Roam X.Y.Z" --notes "Release notes"
+   ```
+   or by opening the tag on GitHub and uploading the zip in the release editor.
 
 ## Versioning
 
