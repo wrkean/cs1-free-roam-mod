@@ -1,6 +1,6 @@
 # Free Roam — Cities: Skylines mod
 
-A standalone Cities: Skylines 1 mod that lets you directly walk and drive around your city.
+A Cities: Skylines 1 mod that lets you directly walk and drive around your city. It runs as its own mod assembly and uses CitiesHarmony for its Harmony patches.
 
 ## Features
 
