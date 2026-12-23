@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using ColossalFramework;
 using UnityEngine;
 
@@ -12,17 +11,6 @@ namespace FreeRoam
     /// </summary>
     public class VehicleRig
     {
-        public class VehicleOption
-        {
-            public VehicleInfo info;
-            public string displayName;
-            public float score;
-            public Vector3 size;
-        }
-
-        private static List<VehicleOption> catalog;
-        private static int catalogPrefabCount = -1;
-
         private MonoBehaviour owner;
         private GameObject root;
         private GameObject meshObject;
@@ -82,106 +70,62 @@ namespace FreeRoam
             return CreateFallback();
         }
 
-        /// <summary>Enumerates usable road vehicles from the game, best ordinary cars first.</summary>
-        public static List<VehicleOption> GetCarOptions()
+        private VehicleInfo FindTemplate()
         {
+            VehicleInfo pickup = null;
+            VehicleInfo best = null;
+            float bestScore = float.MaxValue;
             int count = PrefabCollection<VehicleInfo>.PrefabCount();
-            if (catalog != null && catalogPrefabCount == count) return catalog;
-
-            List<VehicleOption> list = new List<VehicleOption>();
-            HashSet<string> seen = new HashSet<string>();
-            int nNull = 0, nUninit = 0, nNotCar = 0, nNoMesh = 0, nNoMat = 0, nNoGen = 0, nSize = 0, nTrailer = 0;
             for (uint i = 0; i < (uint)count; i++)
             {
                 VehicleInfo vi = null;
                 try { vi = PrefabCollection<VehicleInfo>.GetPrefab(i); } catch { }
-                if (vi == null) { nNull++; continue; }
-                if (!vi.m_prefabInitialized) { nUninit++; continue; }
-                if ((vi.m_vehicleType & VehicleInfo.VehicleType.Car) == 0) { nNotCar++; continue; }
-                if (vi.m_mesh == null) { nNoMesh++; continue; }
-                if (vi.m_material == null) { nNoMat++; continue; }
-                if (vi.m_generatedInfo == null) { nNoGen++; continue; }
+                if (!WorldVehicles.IsDrivableInfo(vi)) continue;
 
-                string name = vi.gameObject.name;
-                string n = name.ToLowerInvariant();
-                if (n.IndexOf("trailer", StringComparison.Ordinal) >= 0) { nTrailer++; continue; }
-                if (seen.Contains(n)) continue;
+                string n = vi.gameObject.name;
+                string lower = n.ToLowerInvariant();
+                if (lower == "pickup")
+                {
+                    pickup = vi;
+                    break;
+                }
+                if (pickup == null && lower.IndexOf("pickup", StringComparison.Ordinal) >= 0)
+                {
+                    pickup = vi;
+                }
 
                 Vector3 size = vi.m_generatedInfo.m_size;
                 if (size.x < 1.0f || size.z < 2.0f || size.x > 8f || size.z > 24f)
                 {
                     Vector3 mb = vi.m_mesh.bounds.size;
-                    if (mb.x < 1.0f || mb.z < 2.0f || mb.x > 8f || mb.z > 24f)
-                    {
-                        nSize++;
-                        continue;
-                    }
+                    if (mb.x < 1.0f || mb.z < 2.0f || mb.x > 8f || mb.z > 24f) continue;
                     size = mb;
                 }
-
                 float score = 0f;
-                if (n.IndexOf("taxi", StringComparison.Ordinal) >= 0) score += 8f;
-                if (n.IndexOf("police", StringComparison.Ordinal) >= 0) score += 12f;
-                if (n.IndexOf("van", StringComparison.Ordinal) >= 0) score += 4f;
-                if (n.IndexOf("pickup", StringComparison.Ordinal) >= 0) score += 3f;
-                if (n.IndexOf("truck", StringComparison.Ordinal) >= 0) score += 10f;
-                if (n.IndexOf("bus", StringComparison.Ordinal) >= 0) score += 20f;
-                if (n.IndexOf("tractor", StringComparison.Ordinal) >= 0) score += 25f;
-                if (n.IndexOf("ambulance", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("fire", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("hearse", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("garbage", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("post", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("maintenance", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("snow", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("vacuum", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("bank", StringComparison.Ordinal) >= 0 ||
-                    n.IndexOf("forestry", StringComparison.Ordinal) >= 0)
-                {
-                    score += 15f;
-                }
+                if (lower.IndexOf("taxi", StringComparison.Ordinal) >= 0) score += 8f;
+                if (lower.IndexOf("police", StringComparison.Ordinal) >= 0) score += 12f;
+                if (lower.IndexOf("van", StringComparison.Ordinal) >= 0) score += 4f;
+                if (lower.IndexOf("truck", StringComparison.Ordinal) >= 0) score += 10f;
+                if (lower.IndexOf("bus", StringComparison.Ordinal) >= 0) score += 20f;
                 if (vi.m_generatedInfo.m_tyres == null || vi.m_generatedInfo.m_tyres.Length < 2) score += 10f;
-                // Favour ordinary compact cars (roughly 2.5m wide, 6m long, 1.8m tall).
                 score += Mathf.Abs(size.z - 6.2f) * 0.20f + Mathf.Abs(size.x - 2.45f) * 0.40f + Mathf.Abs(size.y - 1.8f) * 0.30f;
-
-                seen.Add(n);
-                VehicleOption option = new VehicleOption();
-                option.info = vi;
-                option.displayName = name;
-                option.score = score;
-                option.size = size;
-                list.Add(option);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = vi;
+                }
             }
-            list.Sort(delegate(VehicleOption a, VehicleOption b)
-            {
-                int cmp = a.score.CompareTo(b.score);
-                if (cmp != 0) return cmp;
-                return string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
-            });
 
-            catalog = list;
-            catalogPrefabCount = count;
-            Debug.Log("[FreeRoam] Vehicle catalog: " + list.Count + " drivable types (prefabs=" + count + " null=" + nNull + " uninit=" + nUninit + " notCar=" + nNotCar + " noMesh=" + nNoMesh + " noMat=" + nNoMat + " noGen=" + nNoGen + " trailer=" + nTrailer + " size=" + nSize + ")");
-            for (int i = 0; i < list.Count && i < 6; i++)
+            VehicleInfo selected = pickup != null ? pickup : best;
+            if (selected != null)
             {
-                Debug.Log("[FreeRoam] Vehicle option " + i + ": " + list[i].displayName + " score=" + list[i].score + " size=" + list[i].size);
-            }
-            return list;
-        }
-
-        private VehicleInfo FindTemplate()
-        {
-            List<VehicleOption> options = GetCarOptions();
-            VehicleInfo best = options.Count > 0 ? options[0].info : null;
-            if (best != null)
-            {
-                Debug.Log("[FreeRoam] Selected vehicle prefab: " + best.gameObject.name);
+                Debug.Log("[FreeRoam] Selected default vehicle prefab: " + selected.gameObject.name);
             }
             else
             {
                 Debug.LogWarning("[FreeRoam] No usable VehicleInfo prefab found; using procedural car fallback.");
             }
-            return best;
+            return selected;
         }
 
         private bool CreateFromPrefab(VehicleInfo vi)

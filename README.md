@@ -7,8 +7,9 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 - **Direct player control** — steer and move the car/character yourself (not a follow camera).
 - **Pick your starting point** — the first `F5` lets you click anywhere on the map to start.
 - **Walking** — WASD movement, sprint, jump, mouse-look, third-person and first-person views.
-- **Driving** — arcade car physics, steering, handbrake, chase camera, first-person driver view.
-- **Choose your car** — pick from the game's drivable vehicles; the car spawns right where your character is.
+- **Driving** — arcade car physics, steering, handbrake, a smooth chase camera and a first-person driver view.
+- **Take over real cars** — walk up to any car in traffic or parked on the street and press `E`, or click a car and choose to drive it. The vehicle is removed from the simulation and handed to you.
+- **Summon a pickup** — `Tab` spawns the default pickup right where your character stands.
 - **Game assets** — uses real `VehicleInfo` and `CitizenInfo` prefabs from the game.
 - **Safe restore** — restores the game camera, UI and cursor when leaving Free Roam.
 
@@ -21,9 +22,9 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 | `Shift` | Sprint while walking |
 | `Space` | Jump (walking) / handbrake (driving) |
 | `V` | Toggle first-person / third-person view |
-| `C` | Choose car type from the game's vehicles |
-| `Tab` | Enter / leave car (car spawns at your position when summoned) |
-| `E` | Enter a nearby car |
+| `Tab` | Enter / leave car (spawns the pickup at your position when none is nearby) |
+| `E` | Enter the nearest car (yours, traffic or parked) |
+| `Click` | While walking: click a car to open the "drive this vehicle" prompt |
 | `R` | Reset position / car |
 | `Mouse` | Look around |
 | `Wheel` | Zoom (third-person views) |
