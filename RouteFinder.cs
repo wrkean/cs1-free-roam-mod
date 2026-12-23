@@ -8,7 +8,8 @@ namespace FreeRoam
 {
     /// <summary>
     /// A* route search over the city's road network, used for the waypoint line on the map.
-    /// Tries several nearby nodes so highways, interchanges and one-way roads still resolve.
+    /// Both ends are snapped onto real lanes and the partial lane geometry is included, so the
+    /// drawn route never jumps across a block.
     /// </summary>
     public static class RouteFinder
     {
@@ -18,6 +19,16 @@ namespace FreeRoam
         private const int GridRes = 270;
         private const int MaxCandidates = 4;
 
+        private struct LaneSnap
+        {
+            public bool valid;
+            public Vector3 position;
+            public ushort segment;
+            public uint lane;
+            public int laneIndex;
+            public float offset;
+        }
+
         public static bool FindRoute(Vector3 start, Vector3 target, out List<Vector3> points, out float distance)
         {
             points = null;
@@ -25,37 +36,62 @@ namespace FreeRoam
             NetManager nm = Singleton<NetManager>.instance;
             if (nm == null) return false;
 
-            Vector3 startSnap;
-            Vector3 targetSnap;
-            if (!TrySnapToLane(nm, start, out startSnap)) startSnap = start;
-            if (!TrySnapToLane(nm, target, out targetSnap)) targetSnap = target;
+            LaneSnap startSnap;
+            LaneSnap targetSnap;
+            bool hasStartSnap = TrySnapToLane(nm, start, out startSnap);
+            bool hasTargetSnap = TrySnapToLane(nm, target, out targetSnap);
 
-            List<ushort> starts = FindNearestNodes(nm, startSnap);
-            List<ushort> targets = FindNearestNodes(nm, targetSnap);
-            if (starts.Count == 0 || targets.Count == 0) return false;
-
-            HashSet<ushort> targetSet = new HashSet<ushort>(targets);
-            for (int i = 0; i < starts.Count; i++)
+            // Same lane: follow it directly when travelling in its own direction.
+            if (hasStartSnap && hasTargetSnap && startSnap.lane == targetSnap.lane && startSnap.offset <= targetSnap.offset)
             {
+                points = new List<Vector3>();
+                points.Add(start);
+                points.Add(startSnap.position);
+                AppendLaneSpan(nm, startSnap.lane, startSnap.offset, targetSnap.offset, points);
+                points.Add(target);
+                distance = PolylineLength(points);
+                Debug.Log("[FreeRoam] Route: " + Mathf.RoundToInt(distance) + " m (direct lane).");
+                return true;
+            }
+
+            List<ushort> startNodes = hasStartSnap ? GetStartNodes(nm, startSnap) : FindNearestNodes(nm, start);
+            if (startNodes.Count == 0) return false;
+
+            HashSet<ushort> targetNodes = new HashSet<ushort>();
+            if (hasTargetSnap)
+            {
+                foreach (ushort n in GetTargetNodes(nm, targetSnap)) targetNodes.Add(n);
+            }
+            else
+            {
+                foreach (ushort n in FindNearestNodes(nm, target)) targetNodes.Add(n);
+            }
+            if (targetNodes.Count == 0) return false;
+
+            for (int i = 0; i < startNodes.Count; i++)
+            {
+                ushort startNode = startNodes[i];
                 List<ushort> nodePath;
                 List<ushort> segmentPath;
-                if (!TryAStar(nm, starts[i], targetSet, out nodePath, out segmentPath)) continue;
+                if (!TryAStar(nm, startNode, targetNodes, out nodePath, out segmentPath)) continue;
 
                 points = new List<Vector3>();
                 points.Add(start);
-                points.Add(startSnap);
-                ushort first = nodePath[0];
-                ushort last = nodePath[nodePath.Count - 1];
-                distance = Vector3.Distance(start, startSnap) +
-                           Vector3.Distance(startSnap, nm.m_nodes.m_buffer[first].m_position);
+                if (hasStartSnap)
+                {
+                    points.Add(startSnap.position);
+                    AppendLaneToNode(nm, startSnap, startNode, points);
+                }
+                else
+                {
+                    points.Add(nm.m_nodes.m_buffer[startNode].m_position);
+                }
 
                 for (int step = 0; step < segmentPath.Count; step++)
                 {
                     ushort segmentId = segmentPath[step];
                     ushort fromNode = nodePath[step];
                     NetSegment segment = nm.m_segments.m_buffer[segmentId];
-                    distance += segment.m_averageLength;
-                    // Pass through the junction centre so the line follows the road grid.
                     points.Add(nm.m_nodes.m_buffer[fromNode].m_position);
                     try
                     {
@@ -68,15 +104,122 @@ namespace FreeRoam
                     }
                 }
 
-                points.Add(nm.m_nodes.m_buffer[last].m_position);
-                distance += Vector3.Distance(nm.m_nodes.m_buffer[last].m_position, targetSnap);
-                points.Add(targetSnap);
+                ushort lastNode = nodePath[nodePath.Count - 1];
+                points.Add(nm.m_nodes.m_buffer[lastNode].m_position);
+                if (hasTargetSnap)
+                {
+                    AppendNodeToLane(nm, targetSnap, lastNode, points);
+                }
+                points.Add(target);
+                distance = PolylineLength(points);
                 Debug.Log("[FreeRoam] Route: " + Mathf.RoundToInt(distance) + " m over " + segmentPath.Count + " segments.");
                 return true;
             }
-            Debug.Log("[FreeRoam] Route failed. starts=" + starts.Count + " targets=" + targets.Count);
+
+            Debug.Log("[FreeRoam] Route failed. starts=" + startNodes.Count + " targets=" + targetNodes.Count);
             return false;
         }
+
+        // ------------------------------------------------------------ lane helpers
+
+        private static void AppendLaneSpan(NetManager nm, uint laneId, float from, float to, List<Vector3> points)
+        {
+            if (Mathf.Abs(to - from) < 0.001f) return;
+            NetLane lane = nm.m_lanes.m_buffer[laneId];
+            const int steps = 12;
+            for (int i = 1; i <= steps; i++)
+            {
+                float t = Mathf.Lerp(from, to, i / (float)steps);
+                points.Add(lane.m_bezier.Position(t));
+            }
+        }
+
+        private static float NodeOffset(NetManager nm, LaneSnap snap, ushort node)
+        {
+            NetSegment segment = nm.m_segments.m_buffer[snap.segment];
+            NetLane lane = nm.m_lanes.m_buffer[snap.lane];
+            bool offset0IsStart = (((NetLane.Flags)lane.m_flags & NetLane.Flags.Inverted) == 0);
+            bool atZero = (node == segment.m_startNode) == offset0IsStart;
+            return atZero ? 0f : 1f;
+        }
+
+        private static void AppendLaneToNode(NetManager nm, LaneSnap snap, ushort node, List<Vector3> points)
+        {
+            AppendLaneSpan(nm, snap.lane, snap.offset, NodeOffset(nm, snap, node), points);
+        }
+
+        private static void AppendNodeToLane(NetManager nm, LaneSnap snap, ushort node, List<Vector3> points)
+        {
+            AppendLaneSpan(nm, snap.lane, NodeOffset(nm, snap, node), snap.offset, points);
+        }
+
+        private static void LaneDirections(NetSegment segment, NetInfo.Lane laneInfo, out bool forward, out bool backward)
+        {
+            NetInfo.Direction both = laneInfo.m_finalDirection & NetInfo.Direction.Both;
+            forward = both == NetInfo.Direction.Forward || both == NetInfo.Direction.Both;
+            backward = both == NetInfo.Direction.Backward || both == NetInfo.Direction.Both;
+            if ((segment.m_flags & NetSegment.Flags.Invert) != 0)
+            {
+                bool tmp = forward;
+                forward = backward;
+                backward = tmp;
+            }
+        }
+
+        /// <summary>Nodes a car can drive to from the snapped lane position.</summary>
+        private static List<ushort> GetStartNodes(NetManager nm, LaneSnap snap)
+        {
+            List<ushort> list = new List<ushort>();
+            NetSegment segment = nm.m_segments.m_buffer[snap.segment];
+            NetInfo info = segment.Info;
+            if (info == null || info.m_lanes == null || snap.laneIndex < 0 || snap.laneIndex >= info.m_lanes.Length)
+            {
+                AddBothNodes(segment, list);
+                return list;
+            }
+            bool forward;
+            bool backward;
+            LaneDirections(segment, info.m_lanes[snap.laneIndex], out forward, out backward);
+            if (forward) list.Add(segment.m_endNode);
+            if (backward) list.Add(segment.m_startNode);
+            if (list.Count == 0) AddBothNodes(segment, list);
+            return list;
+        }
+
+        /// <summary>Nodes from which a car can reach the snapped lane position.</summary>
+        private static List<ushort> GetTargetNodes(NetManager nm, LaneSnap snap)
+        {
+            List<ushort> list = new List<ushort>();
+            NetSegment segment = nm.m_segments.m_buffer[snap.segment];
+            NetInfo info = segment.Info;
+            if (info == null || info.m_lanes == null || snap.laneIndex < 0 || snap.laneIndex >= info.m_lanes.Length)
+            {
+                AddBothNodes(segment, list);
+                return list;
+            }
+            bool forward;
+            bool backward;
+            LaneDirections(segment, info.m_lanes[snap.laneIndex], out forward, out backward);
+            if (forward) list.Add(segment.m_startNode);
+            if (backward) list.Add(segment.m_endNode);
+            if (list.Count == 0) AddBothNodes(segment, list);
+            return list;
+        }
+
+        private static void AddBothNodes(NetSegment segment, List<ushort> list)
+        {
+            if (segment.m_startNode != 0) list.Add(segment.m_startNode);
+            if (segment.m_endNode != 0) list.Add(segment.m_endNode);
+        }
+
+        private static float PolylineLength(List<Vector3> points)
+        {
+            float d = 0f;
+            for (int i = 1; i < points.Count; i++) d += Vector3.Distance(points[i - 1], points[i]);
+            return d;
+        }
+
+        // ------------------------------------------------------------ A*
 
         private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets,
             out List<ushort> nodePath, out List<ushort> segmentPath)
@@ -116,8 +259,8 @@ namespace FreeRoam
                     if ((segment.m_flags & (NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed)) != 0) continue;
                     NetInfo info = segment.Info;
                     if (info == null) continue;
-
                     if (!HasCarAccess(segment, info)) continue;
+
                     bool fromStart = segment.m_startNode == current;
                     ushort other = fromStart ? segment.m_endNode : segment.m_startNode;
                     if (other == 0 || other == current) continue;
@@ -127,6 +270,7 @@ namespace FreeRoam
                     float length = Mathf.Max(1f, segment.m_averageLength);
                     float dy = Mathf.Abs(nm.m_nodes.m_buffer[other].m_position.y - nm.m_nodes.m_buffer[current].m_position.y);
                     if (dy > 2f + length * 0.35f) continue;
+
                     float candidate = g + length / speed;
                     float old;
                     if (gScore.TryGetValue(other, out old) && candidate >= old) continue;
@@ -172,6 +316,8 @@ namespace FreeRoam
             return Mathf.Sqrt(best) / MaxSpeedEstimate;
         }
 
+        // ------------------------------------------------------------ graph rules
+
         private static bool IsDirectionAllowed(NetSegment segment, NetInfo info, bool fromStart)
         {
             if (info.m_lanes == null || info.m_lanes.Length == 0) return true;
@@ -182,21 +328,11 @@ namespace FreeRoam
                 NetInfo.Lane lane = info.m_lanes[i];
                 if ((lane.m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport)) == 0) continue;
                 if ((lane.m_vehicleType & VehicleInfo.VehicleType.Car) == 0) continue;
-                NetInfo.Direction both = lane.m_finalDirection & NetInfo.Direction.Both;
-                if (both == NetInfo.Direction.Forward) forward++;
-                else if (both == NetInfo.Direction.Backward) backward++;
-                else if (both == NetInfo.Direction.Both)
-                {
-                    forward++;
-                    backward++;
-                }
-            }
-            // A segment can be stored reversed relative to its prefab, which flips lane directions.
-            if ((segment.m_flags & NetSegment.Flags.Invert) != 0)
-            {
-                int tmp = forward;
-                forward = backward;
-                backward = tmp;
+                bool f;
+                bool b;
+                LaneDirections(segment, lane, out f, out b);
+                if (f) forward++;
+                if (b) backward++;
             }
             if (forward == 0 && backward == 0) return false;
             return fromStart ? forward > 0 : backward > 0;
@@ -214,6 +350,8 @@ namespace FreeRoam
             }
             return false;
         }
+
+        // ------------------------------------------------------------ nearest search
 
         /// <summary>Nearest car-accessible nodes, closest first, searching outward until found.</summary>
         private static List<ushort> FindNearestNodes(NetManager nm, Vector3 point)
@@ -272,15 +410,29 @@ namespace FreeRoam
             found[candidate] = d;
         }
 
-        private static bool TrySnapToLane(NetManager nm, Vector3 point, out Vector3 snapped)
+        private static bool NodeHasCarSegment(NetManager nm, ushort nodeId)
         {
-            snapped = point;
+            NetNode node = nm.m_nodes.m_buffer[nodeId];
+            for (int i = 0; i < 8; i++)
+            {
+                ushort segmentId = node.GetSegment(i);
+                if (segmentId == 0) continue;
+                NetSegment segment = nm.m_segments.m_buffer[segmentId];
+                if ((segment.m_flags & NetSegment.Flags.Created) == 0) continue;
+                if (HasCarAccess(segment, segment.Info)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Snaps a point onto the nearest car lane, keeping the segment/lane/offset.</summary>
+        private static bool TrySnapToLane(NetManager nm, Vector3 point, out LaneSnap snap)
+        {
+            snap = default(LaneSnap);
             float best = float.MaxValue;
-            bool found = false;
             int cx = Mathf.Clamp((int)(point.x / CellSize + GridRes * 0.5f), 0, GridRes - 1);
             int cz = Mathf.Clamp((int)(point.z / CellSize + GridRes * 0.5f), 0, GridRes - 1);
             int[] radii = { 1, 2, 4, 8 };
-            for (int r = 0; r < radii.Length && !found; r++)
+            for (int r = 0; r < radii.Length && !snap.valid; r++)
             {
                 int cellRadius = radii[r];
                 for (int gz = Mathf.Max(0, cz - cellRadius); gz <= Mathf.Min(GridRes - 1, cz + cellRadius); gz++)
@@ -313,8 +465,12 @@ namespace FreeRoam
                                         if (d < best)
                                         {
                                             best = d;
-                                            snapped = lanePos;
-                                            found = true;
+                                            snap.valid = true;
+                                            snap.position = lanePos;
+                                            snap.segment = id;
+                                            snap.lane = laneId;
+                                            snap.laneIndex = laneIndex;
+                                            snap.offset = laneOffset;
                                         }
                                     }
                                 }
@@ -325,21 +481,7 @@ namespace FreeRoam
                     }
                 }
             }
-            return found;
-        }
-
-        private static bool NodeHasCarSegment(NetManager nm, ushort nodeId)
-        {
-            NetNode node = nm.m_nodes.m_buffer[nodeId];
-            for (int i = 0; i < 8; i++)
-            {
-                ushort segmentId = node.GetSegment(i);
-                if (segmentId == 0) continue;
-                NetSegment segment = nm.m_segments.m_buffer[segmentId];
-                if ((segment.m_flags & NetSegment.Flags.Created) == 0) continue;
-                if (HasCarAccess(segment, segment.Info)) return true;
-            }
-            return false;
+            return snap.valid;
         }
 
         private class MinHeap
