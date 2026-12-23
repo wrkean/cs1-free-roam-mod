@@ -9,6 +9,7 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 - **Walking** — WASD movement, sprint, jump, mouse-look, third-person and first-person views.
 - **Driving** — arcade car physics, steering, handbrake, a smooth chase camera and a first-person driver view.
 - **Take over real cars** — walk up to any car in traffic or parked on the street and press `E`, or click a car and choose to drive it. The vehicle is removed from the simulation and handed to you.
+- **Vehicle audio** — synthesized engine and tyre sound driven by speed and throttle.
 - **Summon a pickup** — `Tab` spawns the default pickup right where your character stands.
 - **Game assets** — uses real `VehicleInfo` and `CitizenInfo` prefabs from the game.
 - **Safe restore** — restores the game camera, UI and cursor when leaving Free Roam.
@@ -30,6 +31,14 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 | `Wheel` | Zoom (third-person views) |
 | `H` | Show / hide the HUD |
 | `Esc` | Cancel start selection / exit Free Roam |
+
+## Known issues
+
+- On some elevated roads the car can align correctly and then intermittently sink a
+  little into the deck. The surface search prefers the exact lane height, but
+  stacked or overlapping road segments can still confuse it.
+- Vehicle sounds are synthesized by the mod, not the game's own engine audio, so
+  they are simpler than the sound of simulated traffic.
 
 ## Settings
 

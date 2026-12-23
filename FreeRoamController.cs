@@ -66,6 +66,7 @@ namespace FreeRoam
         private bool lastOnNetwork;
         private int surfaceLostFrames;
         private float lastSurfaceLogTime;
+        private VehicleAudio vehicleAudio;
         private const float MaxForwardSpeed = 55f;   // ~92 km/h in game units
         private const float MaxReverseSpeed = 18f;
         private const float CarAccel = 14f;
@@ -340,6 +341,7 @@ namespace FreeRoam
             }
             // Remember where the player actually is when leaving, so the camera can stay there.
             Vector3 exitFocus = driving ? vehiclePos : playerPos;
+            if (vehicleAudio != null) vehicleAudio.Stop();
             active = false;
             driving = false;
             vehiclePromptOpen = false;
@@ -878,6 +880,11 @@ namespace FreeRoam
                 if (vehicleYaw < -180f) vehicleYaw += 360f;
             }
 
+            if (vehicleAudio != null)
+            {
+                vehicleAudio.Tick(vehicleSpeed, MaxForwardSpeed, throttle, handbrake, dt);
+            }
+
             wheelDistance += vehicleSpeed * dt;
             Quaternion yawRot = Quaternion.Euler(0f, vehicleYaw, 0f);
             Vector3 fwd = yawRot * Vector3.forward;
@@ -1080,6 +1087,8 @@ namespace FreeRoam
         private void EnterDriving()
         {
             driving = true;
+            if (vehicleAudio == null) vehicleAudio = new VehicleAudio(gameObject);
+            vehicleAudio.Start();
             RefreshCharacterVisibility();
             driveCamYaw = vehicleYaw;
             driveCamYawVelocity = 0f;
@@ -1099,6 +1108,7 @@ namespace FreeRoam
         private void LeaveVehicle()
         {
             driving = false;
+            if (vehicleAudio != null) vehicleAudio.Stop();
             vehicleSpeed = 0f;
             vehicleSteer = 0f;
             if (vehicle != null)
