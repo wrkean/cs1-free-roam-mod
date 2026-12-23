@@ -146,14 +146,19 @@ namespace FreeRoam
                 meshObject.transform.SetParent(root.transform, false);
                 meshObject.transform.localPosition = Vector3.zero;
                 meshObject.transform.localRotation = Quaternion.identity;
-                // Some prefab pivots sit at the model's vertical centre; put the wheels on the ground.
+                // Put the tyre contact patch exactly on the ground plane.
                 float offsetY = 0f;
                 if (vi.m_generatedInfo != null && vi.m_generatedInfo.m_tyres != null && vi.m_generatedInfo.m_tyres.Length > 0)
                 {
-                    float ride = vi.m_generatedInfo.m_tyres[0].y;
-                    if (ride > 0f && ride < Height)
+                    float lowest = float.MaxValue;
+                    for (int i = 0; i < vi.m_generatedInfo.m_tyres.Length; i++)
                     {
-                        offsetY = 0f;
+                        Vector4 tyre = vi.m_generatedInfo.m_tyres[i];
+                        lowest = Mathf.Min(lowest, tyre.y - tyre.w);
+                    }
+                    if (lowest > -2f && lowest < 2f)
+                    {
+                        offsetY = Mathf.Clamp(-lowest, -0.6f, 0.6f);
                     }
                 }
                 meshObject.transform.localPosition = new Vector3(0f, offsetY, 0f);
@@ -171,7 +176,7 @@ namespace FreeRoam
                 usingFallback = false;
                 SourceName = vi.gameObject.name;
                 carColor = new Color(0.78f, 0.13f, 0.11f, 0f);
-                Debug.Log("[FreeRoam] Driving vehicle ready: " + SourceName + " size=" + size + " L=" + Length + " W=" + Width);
+                Debug.Log("[FreeRoam] Driving vehicle ready: " + SourceName + " size=" + size + " L=" + Length + " W=" + Width + " groundOffset=" + offsetY);
                 UpdateVisuals(0f, 0f, 0f, false, false);
                 return true;
             }

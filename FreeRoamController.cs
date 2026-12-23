@@ -80,7 +80,13 @@ namespace FreeRoam
         private float zoom = 1f;
         private float lastManualLook = -10f;
 
+        // Start-location hover indicator.
+        private bool startHoverValid;
+        private Vector3 startHoverPos;
+        private float nextHoverCheck;
+
         // HUD.
+        private bool hudVisible = true;
         private string message = string.Empty;
         private float messageUntil;
         private GUIStyle panelStyle;
@@ -89,6 +95,8 @@ namespace FreeRoam
         private GUIStyle modeStyle;
         private GUIStyle speedStyle;
         private Texture2D panelTexture;
+        private Texture2D whiteTexture;
+        private Texture2D markerTexture;
         private GUIStyle smallButtonStyle;
 
         private void Awake()
@@ -174,6 +182,8 @@ namespace FreeRoam
             {
                 ToolsModifierControl.SetTool<DefaultTool>();
                 selectingStart = true;
+                startHoverValid = false;
+                nextHoverCheck = 0f;
                 message = string.Empty;
                 messageUntil = 0f;
                 Cursor.lockState = CursorLockMode.None;
@@ -191,6 +201,7 @@ namespace FreeRoam
         {
             if (!selectingStart) return;
             selectingStart = false;
+            startHoverValid = false;
             message = string.Empty;
             messageUntil = 0f;
             Debug.Log("[FreeRoam] Start location selection cancelled.");
@@ -203,26 +214,43 @@ namespace FreeRoam
                 CancelStartSelection();
                 return;
             }
+            UpdateStartHover();
             if (!Input.GetMouseButtonDown(0)) return;
             if (UIView.HasModalInput() || UIView.HasInputFocus()) return;
 
             Vector3 mouse = Input.mousePosition;
             // Ignore clicks over the game's bottom toolbar.
             if (mouse.y < Mathf.Max(110f, Screen.height * 0.1f)) return;
-
-            Camera cam = Camera.main;
-            if (cam == null) return;
-            Ray ray = cam.ScreenPointToRay(mouse);
-            Vector3 hit;
-            if (!Ground.TryRaycastGround(ray, out hit))
+            if (!startHoverValid)
             {
                 ShowMessage("Pick a dry spot on land.");
                 return;
             }
             bool onRoad;
-            Vector3 start = Ground.FindSpawn(hit.x, hit.z, false, out onRoad);
+            Vector3 start = Ground.FindSpawn(startHoverPos.x, startHoverPos.z, false, out onRoad);
             selectingStart = false;
+            startHoverValid = false;
             Enter(start);
+        }
+
+        /// <summary>Ray-marches the point under the cursor so the start marker can be drawn.</summary>
+        private void UpdateStartHover()
+        {
+            if (Time.unscaledTime < nextHoverCheck) return;
+            nextHoverCheck = Time.unscaledTime + 0.05f;
+            startHoverValid = false;
+
+            Vector3 mouse = Input.mousePosition;
+            if (mouse.y < Mathf.Max(110f, Screen.height * 0.1f)) return;
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            Ray ray = cam.ScreenPointToRay(mouse);
+            Vector3 hit;
+            if (!Ground.TryRaycastGround(ray, out hit)) return;
+            Ground.Sample sample = Ground.SampleAt(hit.x, hit.z, hit.y + 1f, 3.5f, 4f);
+            if (sample.IsDeepWater) return;
+            startHoverPos = new Vector3(hit.x, sample.height, hit.z);
+            startHoverValid = true;
         }
 
         private void Enter(Vector3 start)
@@ -439,6 +467,11 @@ namespace FreeRoam
 
         private void HandleModeKeys()
         {
+            if (Input.GetKeyDown(KeyCode.H))
+            {
+                hudVisible = !hudVisible;
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.V))
             {
                 ToggleCameraView();
@@ -682,6 +715,15 @@ namespace FreeRoam
 
         // ------------------------------------------------------------------ Driving
 
+        /// <summary>
+        /// Samples the surface around the car without picking up overpasses or footbridges above it.
+        /// The downward ray starts only ~2 m above the car base instead of 5 m.
+        /// </summary>
+        private Ground.Sample SampleDrivingSurface(float x, float z)
+        {
+            return Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 0.5f, 6f);
+        }
+
         private void UpdateDriving(float dt)
         {
             float throttle = 0f;
@@ -772,19 +814,16 @@ namespace FreeRoam
                 blocked = true;
             }
 
-            Ground.Sample sample = Ground.SampleAt(cand.x, cand.z, vehiclePos.y + 1.5f, 3.5f, 7f);
+            Ground.Sample sample = SampleDrivingSurface(cand.x, cand.z);
             if (sample.IsDeepWater)
             {
                 blocked = true;
             }
-            if (!blocked && moveDist > 0.00001f)
+            // Roads and ramps are drivable surfaces, never walls. Only steep terrain blocks the car.
+            if (!blocked && moveDist > 0.00001f && !sample.onNetwork)
             {
                 float maxClimb = Mathf.Max(0.5f, moveDist * 0.75f + 0.06f);
                 if (sample.height - vehiclePos.y > maxClimb)
-                {
-                    blocked = true;
-                }
-                if (vehiclePos.y - sample.height > 3.0f)
                 {
                     blocked = true;
                 }
@@ -794,7 +833,7 @@ namespace FreeRoam
             {
                 // Bounce back slightly and stop.
                 vehicleSpeed = -vehicleSpeed * 0.12f;
-                sample = Ground.SampleAt(vehiclePos.x, vehiclePos.z, vehiclePos.y + 1.5f, 3.5f, 7f);
+                sample = SampleDrivingSurface(vehiclePos.x, vehiclePos.z);
             }
             else
             {
@@ -802,22 +841,21 @@ namespace FreeRoam
                 vehiclePos.z = cand.z;
             }
 
-            float targetY = sample.height;
-            if (blocked)
+            if (!blocked)
             {
-                targetY = vehiclePos.y;
+                // Follow the surface, letting steep ramps move the car vertically faster at speed.
+                float maxVerticalRate = Mathf.Max(3f, speedAbs * 0.9f);
+                vehiclePos.y = Mathf.MoveTowards(vehiclePos.y, sample.height, maxVerticalRate * dt + 0.02f);
             }
-            vehiclePos.y = Mathf.Lerp(vehiclePos.y, targetY, 1f - Mathf.Exp(-16f * dt));
 
             // Align the car with the surface using four ground samples.
             float halfL = Mathf.Max(2.0f, (vehicle != null ? vehicle.Length : 8.8f) * 0.36f);
             float halfW = Mathf.Max(1.0f, (vehicle != null ? vehicle.Width : 3.8f) * 0.4f);
             Vector3 rightVec = yawRot * Vector3.right;
-            float refY = vehiclePos.y + 1.5f;
-            float frontH = Ground.HeightAt(vehiclePos.x + fwd.x * halfL, vehiclePos.z + fwd.z * halfL, refY);
-            float backH = Ground.HeightAt(vehiclePos.x - fwd.x * halfL, vehiclePos.z - fwd.z * halfL, refY);
-            float rightH = Ground.HeightAt(vehiclePos.x + rightVec.x * halfW, vehiclePos.z + rightVec.z * halfW, refY);
-            float leftH = Ground.HeightAt(vehiclePos.x - rightVec.x * halfW, vehiclePos.z - rightVec.z * halfW, refY);
+            float frontH = SampleDrivingSurface(vehiclePos.x + fwd.x * halfL, vehiclePos.z + fwd.z * halfL).height;
+            float backH = SampleDrivingSurface(vehiclePos.x - fwd.x * halfL, vehiclePos.z - fwd.z * halfL).height;
+            float rightH = SampleDrivingSurface(vehiclePos.x + rightVec.x * halfW, vehiclePos.z + rightVec.z * halfW).height;
+            float leftH = SampleDrivingSurface(vehiclePos.x - rightVec.x * halfW, vehiclePos.z - rightVec.z * halfW).height;
             frontH = Mathf.Clamp(frontH, vehiclePos.y - 2.0f, vehiclePos.y + 2.0f);
             backH = Mathf.Clamp(backH, vehiclePos.y - 2.0f, vehiclePos.y + 2.0f);
             rightH = Mathf.Clamp(rightH, vehiclePos.y - 1.5f, vehiclePos.y + 1.5f);
@@ -1113,6 +1151,24 @@ namespace FreeRoam
             return tex;
         }
 
+        private Texture2D MakeRingTexture(int size, float radius, float thickness)
+        {
+            Texture2D tex = new Texture2D(size, size, TextureFormat.ARGB32, false);
+            Color clear = new Color(1f, 1f, 1f, 0f);
+            Vector2 center = new Vector2(size * 0.5f, size * 0.5f);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), center);
+                    tex.SetPixel(x, y, Mathf.Abs(d - radius) <= thickness ? Color.white : clear);
+                }
+            }
+            tex.Apply();
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            return tex;
+        }
+
         private void EnsureStyles()
         {
             if (panelTexture == null) panelTexture = MakeTexture(new Color(0.05f, 0.06f, 0.09f, 0.72f));
@@ -1121,6 +1177,9 @@ namespace FreeRoam
                 panelStyle.normal.background = panelTexture;
                 return;
             }
+
+            whiteTexture = MakeTexture(Color.white);
+            markerTexture = MakeRingTexture(64, 27f, 3f);
 
             panelStyle = new GUIStyle(GUI.skin.box);
             panelStyle.normal.background = panelTexture;
@@ -1172,6 +1231,12 @@ namespace FreeRoam
                 return;
             }
 
+            if (!hudVisible)
+            {
+                if (vehiclePromptOpen) DrawVehiclePromptGui(w, h);
+                return;
+            }
+
             // Controls panel (top-left).
             float panelW = 500f;
             float panelH = driving ? 156f : 184f;
@@ -1181,11 +1246,11 @@ namespace FreeRoam
             string controls;
             if (driving)
             {
-                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom\nTab  exit car and walk     F5 / Esc  exit Free Roam";
+                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  toggle HUD\nTab  exit car and walk     F5 / Esc  exit Free Roam";
             }
             else
             {
-                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nF5 / Esc  exit Free Roam";
+                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nH  toggle HUD     F5 / Esc  exit Free Roam";
             }
             GUI.Label(new Rect(panel.x + 16f, panel.y + 42f, panelW - 32f, panelH - 48f), controls, textStyle);
 
@@ -1260,8 +1325,10 @@ namespace FreeRoam
             GUIStyle centered = new GUIStyle(textStyle);
             centered.alignment = TextAnchor.MiddleCenter;
             centered.fontSize = 17;
-            GUI.Label(new Rect(panel.x + 20f, panel.y + 46f, panelW - 40f, 70f),
-                "Left-click anywhere on the map to start there.\nMove and zoom the camera normally.   Esc / F5 to cancel.", centered);
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 46f, panelW - 70f, 70f),
+                "Left-click on the green marker to start there.\nMove and zoom the camera normally.   Esc / F5 to cancel.", centered);
+
+            DrawStartMarker(w, h);
 
             if (Time.unscaledTime < messageUntil && !string.IsNullOrEmpty(message))
             {
@@ -1270,6 +1337,42 @@ namespace FreeRoam
                 GUI.Box(toast, GUIContent.none, panelStyle);
                 GUI.Label(toast, message, centered);
             }
+        }
+
+        private void DrawStartMarker(float w, float h)
+        {
+            if (whiteTexture == null) return;
+            float scale = Mathf.Max(1f, Screen.height / 1080f);
+
+            // Crosshair under the mouse cursor.
+            Vector3 mouse = Input.mousePosition;
+            float mx = mouse.x / scale;
+            float my = (Screen.height - mouse.y) / scale;
+            Color old = GUI.color;
+            GUI.color = startHoverValid ? new Color(0.35f, 1f, 0.45f, 0.95f) : new Color(1f, 0.4f, 0.35f, 0.9f);
+            GUI.DrawTexture(new Rect(mx - 12f, my - 1f, 24f, 2f), whiteTexture);
+            GUI.DrawTexture(new Rect(mx - 1f, my - 12f, 2f, 24f), whiteTexture);
+
+            GUIStyle tag = new GUIStyle(textStyle);
+            tag.fontSize = 15;
+            tag.normal.textColor = GUI.color;
+            string label = startHoverValid ? "Click to start here" : "No dry ground here";
+            GUI.Label(new Rect(Mathf.Min(mx + 16f, w - 220f), Mathf.Min(my + 10f, h - 30f), 210f, 22f), label, tag);
+
+            // Ground marker projected from the world hit point.
+            Camera cam = Camera.main;
+            if (startHoverValid && cam != null && markerTexture != null)
+            {
+                Vector3 sp = cam.WorldToScreenPoint(startHoverPos);
+                if (sp.z > 0f)
+                {
+                    float gx = sp.x / scale;
+                    float gy = (Screen.height - sp.y) / scale;
+                    GUI.color = new Color(0.35f, 1f, 0.45f, 0.95f);
+                    GUI.DrawTexture(new Rect(gx - 32f, gy - 32f, 64f, 64f), markerTexture);
+                }
+            }
+            GUI.color = old;
         }
     }
 }
