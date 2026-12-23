@@ -5,8 +5,10 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 ## Features
 
 - **Direct player control** — steer and move the car/character yourself (not a follow camera).
-- **Walking** — WASD movement, sprint, jump, mouse-look third-person camera.
-- **Driving** — arcade car physics, steering, handbrake, chase camera and wheel zoom.
+- **Pick your starting point** — the first `F5` lets you click anywhere on the map to start.
+- **Walking** — WASD movement, sprint, jump, mouse-look, third-person and first-person views.
+- **Driving** — arcade car physics, steering, handbrake, chase camera, first-person driver view.
+- **Choose your car** — pick from the game's drivable vehicles; the car spawns right where your character is.
 - **Game assets** — uses real `VehicleInfo` and `CitizenInfo` prefabs from the game.
 - **Safe restore** — restores the game camera, UI and cursor when leaving Free Roam.
 
@@ -14,35 +16,43 @@ A standalone Cities: Skylines 1 mod that lets you directly walk and drive around
 
 | Key | Action |
 | --- | --- |
-| `F5` | Enter / exit Free Roam |
+| `F5` | Pick a start point (first press) / enter or exit Free Roam |
 | `WASD` | Walk (walking) / accelerate, brake & steer (driving) |
 | `Shift` | Sprint while walking |
 | `Space` | Jump (walking) / handbrake (driving) |
-| `Tab` | Enter / leave car |
+| `V` | Toggle first-person / third-person view |
+| `C` | Choose car type from the game's vehicles |
+| `Tab` | Enter / leave car (car spawns at your position when summoned) |
 | `E` | Enter a nearby car |
 | `R` | Reset position / car |
 | `Mouse` | Look around |
-| `Wheel` | Zoom |
-| `Esc` | Exit Free Roam |
+| `Wheel` | Zoom (third-person views) |
+| `Esc` | Cancel start selection / exit Free Roam |
 
 ## Build
 
-Requires the .NET SDK and a Cities: Skylines installation.
+Requires the .NET SDK and Cities: Skylines.
 
-```sh
+```powershell
 dotnet build -v q --nologo
 ```
 
-By default the mod is built against the game at
-`/home/wrkean/Games/Cities-Skylines/Cities_Skylines` and copied to
-`Files/Mods/Free Roam/`. Override the game directory with:
+By default the project builds against the standard Steam install location
+(`C:\Program Files (x86)\Steam\steamapps\common\Cities_Skylines`) and copies
+`FreeRoam.dll` to `Files\Mods\Free Roam\` in that folder. For a different game
+folder, pass `-p:GameDir=...` or set the `CITIES_SKYLINES_DIR` environment
+variable:
 
-```sh
-dotnet build -v q --nologo -p:GameDir="/path/to/Cities_Skylines"
+```powershell
+$env:CITIES_SKYLINES_DIR = "D:\SteamLibrary\steamapps\common\Cities_Skylines"
+dotnet build -v q --nologo
+
+# or directly:
+dotnet build -v q --nologo -p:GameDir="D:\SteamLibrary\steamapps\common\Cities_Skylines"
 ```
 
-The game also needs `CitiesHarmony` installed; `CitiesHarmony.API.dll` is copied
-next to `FreeRoam.dll` in the mod folder.
+The game also needs `CitiesHarmony` installed. `CitiesHarmony.API.dll` is bundled
+in `lib/` and copied next to `FreeRoam.dll` on build.
 
 ## Versioning
 

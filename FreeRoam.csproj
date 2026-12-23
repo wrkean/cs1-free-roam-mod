@@ -6,7 +6,8 @@
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <GameDir Condition="'$(GameDir)' == ''">/home/wrkean/Games/Cities-Skylines/Cities_Skylines</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and '$(CITIES_SKYLINES_DIR)' != ''">$(CITIES_SKYLINES_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Cities_Skylines</GameDir>
     <OutputPath>$(GameDir)/Files/Mods/Free Roam/</OutputPath>
     <DebugType>portable</DebugType>
     <NoWarn>CS0618</NoWarn>
@@ -33,9 +34,12 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="CitiesHarmony.API">
-      <HintPath>$(GameDir)/Files/Mods/Free Roam/CitiesHarmony.API.dll</HintPath>
+      <HintPath>lib/CitiesHarmony.API.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System.Core" />
   </ItemGroup>
+  <Target Name="CopyHarmonyApi" AfterTargets="Build">
+    <Copy SourceFiles="lib/CitiesHarmony.API.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -287,7 +287,6 @@ namespace FreeRoam
                 firstPerson = false;
                 choosingCar = false;
                 active = true;
-                panelTexture = null;
                 RefreshCharacterVisibility();
 
                 ShowMessage("Free Roam active — WASD to walk, Tab to drive, F5/Esc to exit.");
@@ -1085,8 +1084,8 @@ namespace FreeRoam
                 float vw = vehicle != null ? vehicle.Width : 3.8f;
                 float vh = vehicle != null ? vehicle.Height : 3.1f;
                 float vl = vehicle != null ? vehicle.Length : 8.8f;
-                // Driver's seat: left-hand side, roughly chest/eye height, slightly ahead of centre.
-                Vector3 local = new Vector3(-vw * 0.17f, vh * 0.68f, vl * 0.02f);
+                // Driver's view: left-hand side, eye height just ahead of the windscreen base.
+                Vector3 local = new Vector3(-vw * 0.16f, vh * 0.74f, vl * 0.18f);
                 Vector3 fpPos = vehiclePos + vehicleRotation * local;
                 gameCamera.transform.position = fpPos;
                 gameCamera.transform.rotation = Quaternion.Euler(driveCamPitch, driveCamYaw, 0f);
@@ -1122,8 +1121,12 @@ namespace FreeRoam
 
         private void EnsureStyles()
         {
-            if (panelStyle != null) return;
             if (panelTexture == null) panelTexture = MakeTexture(new Color(0.05f, 0.06f, 0.09f, 0.72f));
+            if (panelStyle != null)
+            {
+                panelStyle.normal.background = panelTexture;
+                return;
+            }
 
             panelStyle = new GUIStyle(GUI.skin.box);
             panelStyle.normal.background = panelTexture;
