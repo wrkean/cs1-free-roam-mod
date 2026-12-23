@@ -25,7 +25,7 @@ namespace FreeRoam
         /// <summary>How often the radial minimap redraws, in Hz.</summary>
         public static float MapRefreshRate
         {
-            get { return mapRefreshRate == null ? 5f : Mathf.Clamp(mapRefreshRate.value, 1f, 20f); }
+            get { return mapRefreshRate == null ? 5f : Mathf.Clamp(mapRefreshRate.value, 1f, 60f); }
         }
 
         /// <summary>Engine volume multiplier (0..1) for the driven vehicle.</summary>
@@ -74,7 +74,8 @@ namespace FreeRoam
             UIHelperBase group = helper.AddGroup("Free Roam");
             group.AddCheckbox("Return the camera to where Free Roam was exited", ReturnToExitPosition, OnReturnToExitChanged);
             group.AddSlider("Engine volume", 0f, 1f, 0.05f, EngineVolume, OnEngineVolumeChanged);
-            group.AddSlider("Minimap refresh rate (Hz)", 1f, 20f, 1f, MapRefreshRate, OnMapRefreshRateChanged);
+            group.AddSlider("Minimap refresh rate (Hz)", 1f, 60f, 1f, MapRefreshRate, OnMapRefreshRateChanged);
+            helper.AddGroup("Warning: refresh rates above ~30 Hz rebuild the minimap texture very often and can reduce FPS.");
             group.AddSpace(8);
             group.AddButton("Open the controls list", delegate { Debug.Log("[FreeRoam] F5 start, Tab drive/walk, E enter car, V view, H HUD, R reset, Esc exit."); });
         }
@@ -88,7 +89,7 @@ namespace FreeRoam
 
         private void OnMapRefreshRateChanged(float value)
         {
-            if (mapRefreshRate != null) mapRefreshRate.value = Mathf.Clamp(value, 1f, 20f);
+            if (mapRefreshRate != null) mapRefreshRate.value = Mathf.Clamp(value, 1f, 60f);
             try { GameSettings.SaveAll(); }
             catch (Exception e) { Debug.LogWarning("[FreeRoam] Could not save settings: " + e.Message); }
         }

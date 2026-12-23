@@ -39,7 +39,7 @@ namespace FreeRoam
         {
             if (!Visible) return;
             if (Time.unscaledTime < nextBuild) return;
-            float hz = Mathf.Clamp(Mod.MapRefreshRate, 1f, 20f);
+            float hz = Mathf.Clamp(Mod.MapRefreshRate, 1f, 60f);
             nextBuild = Time.unscaledTime + 1f / hz;
             Build(center, yaw);
         }
