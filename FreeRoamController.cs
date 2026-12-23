@@ -73,6 +73,7 @@ namespace FreeRoam
         private const float CarHandbrakeDecel = 38f;
 
         // Camera orbit state.
+        private bool firstPerson;
         private float cameraYaw;
         private float cameraPitch = 14f;
         private float driveCamYaw;
@@ -279,13 +280,15 @@ namespace FreeRoam
 
                 if (character == null) character = new CharacterRig(this);
                 character.Create();
-                character.SetVisible(true);
                 character.UpdateCharacter(playerPos, Quaternion.Euler(0f, playerYaw, 0f), Vector3.zero, true, 0.016f);
 
                 driving = false;
                 hasVehicle = false;
+                firstPerson = false;
+                choosingCar = false;
                 active = true;
                 panelTexture = null;
+                RefreshCharacterVisibility();
 
                 ShowMessage("Free Roam active — WASD to walk, Tab to drive, F5/Esc to exit.");
                 Debug.Log("[FreeRoam] Entered free roam at " + playerPos + " (character: " + character.SourceName + ")");
@@ -313,6 +316,7 @@ namespace FreeRoam
             active = false;
             driving = false;
             choosingCar = false;
+            firstPerson = false;
 
             try
             {
@@ -361,6 +365,37 @@ namespace FreeRoam
             messageUntil = Time.unscaledTime + 3.0f;
         }
 
+        private void RefreshCharacterVisibility()
+        {
+            if (character != null)
+            {
+                character.SetVisible(active && !driving && !firstPerson);
+            }
+        }
+
+        private void ToggleCameraView()
+        {
+            firstPerson = !firstPerson;
+            lastManualLook = -10f;
+            if (driving)
+            {
+                driveCamYaw = vehicleYaw;
+                driveCamPitch = firstPerson ? 0f : 18f;
+            }
+            else if (firstPerson)
+            {
+                playerYaw = cameraYaw;
+                cameraPitch = 0f;
+            }
+            else
+            {
+                cameraPitch = 14f;
+                cameraYaw = playerYaw;
+            }
+            RefreshCharacterVisibility();
+            ShowMessage(firstPerson ? "First-person view." : "Third-person view.");
+        }
+
         private void HandleMouseLook()
         {
             float mx = Input.GetAxis("Mouse X");
@@ -374,19 +409,24 @@ namespace FreeRoam
                 driveCamYaw += mx * 2.4f;
                 if (driveCamYaw > 180f) driveCamYaw -= 360f;
                 if (driveCamYaw < -180f) driveCamYaw += 360f;
-                driveCamPitch = Mathf.Clamp(driveCamPitch - my * 2.0f, -6f, 65f);
+                float minP = firstPerson ? -70f : -6f;
+                float maxP = firstPerson ? 70f : 65f;
+                driveCamPitch = Mathf.Clamp(driveCamPitch - my * 2.0f, minP, maxP);
             }
             else
             {
                 cameraYaw += mx * 2.4f;
                 if (cameraYaw > 180f) cameraYaw -= 360f;
                 if (cameraYaw < -180f) cameraYaw += 360f;
-                cameraPitch = Mathf.Clamp(cameraPitch - my * 2.0f, -25f, 72f);
+                float minP = firstPerson ? -85f : -25f;
+                float maxP = firstPerson ? 85f : 72f;
+                cameraPitch = Mathf.Clamp(cameraPitch - my * 2.0f, minP, maxP);
             }
         }
 
         private void HandleZoom()
         {
+            if (firstPerson) return;
             float scroll = Input.GetAxis("Mouse ScrollWheel");
             if (Mathf.Abs(scroll) > 0.0001f)
             {
@@ -396,6 +436,11 @@ namespace FreeRoam
 
         private void HandleModeKeys()
         {
+            if (Input.GetKeyDown(KeyCode.V))
+            {
+                ToggleCameraView();
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.C))
             {
                 OpenCarPicker();
@@ -475,7 +520,11 @@ namespace FreeRoam
             float accel = playerGrounded ? 42f : 16f;
             playerPlanarVel = Vector3.MoveTowards(playerPlanarVel, desired, accel * dt);
 
-            if (moveDir.sqrMagnitude > 0.001f)
+            if (firstPerson)
+            {
+                playerYaw = cameraYaw;
+            }
+            else if (moveDir.sqrMagnitude > 0.001f)
             {
                 float targetYaw = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
                 playerYaw = Mathf.MoveTowardsAngle(playerYaw, targetYaw, 720f * dt);
@@ -727,7 +776,7 @@ namespace FreeRoam
                 float recenterRate = (25f + speedAbs * 0.9f) * Mathf.Clamp01(speedAbs / 8f);
                 driveCamYaw = Mathf.MoveTowardsAngle(driveCamYaw, vehicleYaw, recenterRate * dt);
             }
-            driveCamPitch = Mathf.Clamp(driveCamPitch, -6f, 65f);
+            driveCamPitch = Mathf.Clamp(driveCamPitch, firstPerson ? -70f : -6f, firstPerson ? 70f : 65f);
         }
 
         private bool TryEnterNearbyVehicle()
@@ -890,7 +939,7 @@ namespace FreeRoam
                 vehicle = null;
                 hasVehicle = false;
                 driving = false;
-                if (character != null) character.SetVisible(true);
+                RefreshCharacterVisibility();
                 ShowMessage("Could not create that vehicle.");
                 return;
             }
@@ -911,9 +960,9 @@ namespace FreeRoam
         private void EnterDriving()
         {
             driving = true;
-            if (character != null) character.SetVisible(false);
+            RefreshCharacterVisibility();
             driveCamYaw = vehicleYaw;
-            driveCamPitch = 18f;
+            driveCamPitch = firstPerson ? 0f : 18f;
             lastManualLook = -10f;
             if (vehicle != null)
             {
@@ -977,11 +1026,11 @@ namespace FreeRoam
             playerGrounded = true;
             playerYaw = vehicleYaw;
             cameraYaw = vehicleYaw;
-            cameraPitch = 14f;
+            cameraPitch = firstPerson ? 0f : 14f;
 
+            RefreshCharacterVisibility();
             if (character != null)
             {
-                character.SetVisible(true);
                 character.UpdateCharacter(playerPos, Quaternion.Euler(0f, playerYaw, 0f), Vector3.zero, true, 0.016f);
             }
             ShowMessage("Parked the car — press Tab or E near it to drive again.");
@@ -992,6 +1041,7 @@ namespace FreeRoam
         private void LateUpdate()
         {
             if (!active || gameCamera == null) return;
+            gameCamera.nearClipPlane = firstPerson ? 0.05f : 0.15f;
             if (driving)
             {
                 UpdateDriveCamera();
@@ -1004,6 +1054,16 @@ namespace FreeRoam
 
         private void UpdateWalkCamera()
         {
+            if (firstPerson)
+            {
+                float eyeHeight = character != null ? character.Height : 1.8f;
+                Vector3 eyePos = playerPos + Vector3.up * (eyeHeight * 0.9f);
+                gameCamera.transform.position = eyePos;
+                gameCamera.transform.rotation = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
+                gameCamera.fieldOfView = 72f;
+                return;
+            }
+
             Quaternion rot = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
             float height = character != null ? character.Height : 1.8f;
             Vector3 target = playerPos + Vector3.up * (height * 0.82f);
@@ -1020,6 +1080,20 @@ namespace FreeRoam
 
         private void UpdateDriveCamera()
         {
+            if (firstPerson)
+            {
+                float vw = vehicle != null ? vehicle.Width : 3.8f;
+                float vh = vehicle != null ? vehicle.Height : 3.1f;
+                float vl = vehicle != null ? vehicle.Length : 8.8f;
+                // Driver's seat: left-hand side, roughly chest/eye height, slightly ahead of centre.
+                Vector3 local = new Vector3(-vw * 0.17f, vh * 0.68f, vl * 0.02f);
+                Vector3 fpPos = vehiclePos + vehicleRotation * local;
+                gameCamera.transform.position = fpPos;
+                gameCamera.transform.rotation = Quaternion.Euler(driveCamPitch, driveCamYaw, 0f);
+                gameCamera.fieldOfView = 72f;
+                return;
+            }
+
             Quaternion rot = Quaternion.Euler(driveCamPitch, driveCamYaw, 0f);
             float height = vehicle != null ? vehicle.Height : 3.1f;
             Vector3 target = vehiclePos + Vector3.up * (height * 0.55f + 0.6f);
@@ -1134,36 +1208,37 @@ namespace FreeRoam
             }
 
             // Controls panel (top-left).
-            float panelW = 440f;
-            float panelH = driving ? 126f : 150f;
+            float panelW = 500f;
+            float panelH = driving ? 156f : 184f;
             Rect panel = new Rect(24f, 24f, panelW, panelH);
             GUI.Box(panel, GUIContent.none, panelStyle);
             GUI.Label(new Rect(panel.x + 16f, panel.y + 10f, panelW - 32f, 30f), "FREE ROAM", titleStyle);
             string controls;
             if (driving)
             {
-                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car\nMouse  look around     Wheel  zoom\nTab  exit car and walk     F5 / Esc  exit Free Roam";
+                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     C  change car\nTab  exit car and walk     F5 / Esc  exit Free Roam";
             }
             else
             {
-                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom\nTab  drive / summon car     E  enter nearby car\nR  reset position     F5 / Esc  exit Free Roam";
+                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon car     E  enter nearby car\nC  choose car type     R  reset position\nF5 / Esc  exit Free Roam";
             }
             GUI.Label(new Rect(panel.x + 16f, panel.y + 42f, panelW - 32f, panelH - 48f), controls, textStyle);
 
             // Mode / speed panel (bottom-center).
-            float modeW = 420f;
+            float modeW = 520f;
             float modeH = 66f;
             Rect modeRect = new Rect(w * 0.5f - modeW * 0.5f, h - modeH - 26f, modeW, modeH);
             GUI.Box(modeRect, GUIContent.none, panelStyle);
+            string viewLabel = firstPerson ? "1st person" : "3rd person";
             string modeText;
             if (driving)
             {
                 float kmh = Mathf.Abs(vehicleSpeed) * 1.6668f;
-                modeText = "DRIVING   " + Mathf.RoundToInt(kmh) + " km/h";
+                modeText = "DRIVING   " + Mathf.RoundToInt(kmh) + " km/h   |   " + viewLabel;
             }
             else
             {
-                modeText = "WALKING";
+                modeText = "WALKING   |   " + viewLabel;
             }
             GUI.Label(modeRect, modeText, modeStyle);
 
