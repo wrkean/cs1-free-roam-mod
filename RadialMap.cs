@@ -175,19 +175,11 @@ namespace FreeRoam
 
             NetInfo info = seg.Info;
             if (info == null) return;
+            if (info.m_netAI != null && info.m_netAI.IsUnderground()) return;
 
-            bool vehicleLanes = false;
-            if (info.m_lanes != null)
-            {
-                for (int i = 0; i < info.m_lanes.Length; i++)
-                {
-                    if ((info.m_lanes[i].m_laneType & (NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport)) != 0)
-                    {
-                        vehicleLanes = true;
-                        break;
-                    }
-                }
-            }
+            bool vehicleLanes = HasCarLane(info);
+            bool walkway = HasPedestrianLane(info);
+            if (!vehicleLanes && !walkway) return;
             Color color = vehicleLanes ? RoadColor : PathColor;
             float widthPx = Mathf.Clamp(info.m_halfWidth * 2f * scale, 1f, 5f);
             if (!vehicleLanes) widthPx = Mathf.Min(widthPx, 1.5f);
@@ -202,18 +194,42 @@ namespace FreeRoam
                 return;
             }
 
-            Vector2 prev = Project(bezier.Position(0f), center, cos, sin, scale, half);
-            for (int i = 1; i <= 16; i++)
+            // Run the centre line all the way into both node centres so adjoining roads merge.
+            Vector2 nodeStart = Project(nm.m_nodes.m_buffer[seg.m_startNode].m_position, center, cos, sin, scale, half);
+            Vector2 nodeEnd = Project(nm.m_nodes.m_buffer[seg.m_endNode].m_position, center, cos, sin, scale, half);
+            Vector2 prev = nodeStart;
+            for (int i = 0; i <= 16; i++)
             {
                 Vector2 cur = Project(bezier.Position(i / 16f), center, cos, sin, scale, half);
                 DrawLine(prev, cur, widthPx, color, half, radiusPx);
                 prev = cur;
             }
+            DrawLine(prev, nodeEnd, widthPx, color, half, radiusPx);
+            int stamp = Mathf.Max(1, Mathf.RoundToInt(widthPx * 0.5f));
+            StampAt(nodeStart, stamp, color, half, radiusPx);
+            StampAt(nodeEnd, stamp, color, half, radiusPx);
+        }
 
-            // Fill the junction gaps left between adjacent segment centre lines.
-            int stamp = Mathf.Max(1, Mathf.RoundToInt(widthPx * 0.6f));
-            StampAt(Project(nm.m_nodes.m_buffer[seg.m_startNode].m_position, center, cos, sin, scale, half), stamp, color, half, radiusPx);
-            StampAt(Project(nm.m_nodes.m_buffer[seg.m_endNode].m_position, center, cos, sin, scale, half), stamp, color, half, radiusPx);
+        private static bool HasCarLane(NetInfo info)
+        {
+            if (info.m_lanes == null) return false;
+            for (int i = 0; i < info.m_lanes.Length; i++)
+            {
+                NetInfo.Lane lane = info.m_lanes[i];
+                if ((lane.m_laneType & NetInfo.LaneType.Vehicle) != 0 &&
+                    (lane.m_vehicleType & VehicleInfo.VehicleType.Car) != 0) return true;
+            }
+            return false;
+        }
+
+        private static bool HasPedestrianLane(NetInfo info)
+        {
+            if (info.m_lanes == null) return false;
+            for (int i = 0; i < info.m_lanes.Length; i++)
+            {
+                if ((info.m_lanes[i].m_laneType & NetInfo.LaneType.Pedestrian) != 0) return true;
+            }
+            return false;
         }
 
         private void StampAt(Vector2 point, int stamp, Color color, float half, float radiusPx)

@@ -12,11 +12,11 @@ namespace FreeRoam
     /// </summary>
     public static class RouteFinder
     {
-        private const int MaxIterations = 150000;
+        private const int MaxIterations = 400000;
         private const float MaxSpeedEstimate = 50f;
         private const float CellSize = 64f;
         private const int GridRes = 270;
-        private const int MaxCandidates = 3;
+        private const int MaxCandidates = 4;
 
         public static bool FindRoute(Vector3 start, Vector3 target, out List<Vector3> points, out float distance)
         {
@@ -30,11 +30,15 @@ namespace FreeRoam
             if (starts.Count == 0 || targets.Count == 0) return false;
 
             HashSet<ushort> targetSet = new HashSet<ushort>(targets);
+            for (int mode = 0; mode < 2; mode++)
+            {
+            bool permissive = mode == 1;
             for (int i = 0; i < starts.Count; i++)
             {
                 List<ushort> nodePath;
                 List<ushort> segmentPath;
-                if (!TryAStar(nm, starts[i], targetSet, out nodePath, out segmentPath)) continue;
+                if (!TryAStar(nm, starts[i], targetSet, permissive, out nodePath, out segmentPath)) continue;
+                if (permissive) Debug.Log("[FreeRoam] Route used the permissive fallback (one-way lanes ignored).");
 
                 points = new List<Vector3>();
                 points.Add(start);
@@ -63,10 +67,12 @@ namespace FreeRoam
                 points.Add(target);
                 return true;
             }
+            }
+            Debug.Log("[FreeRoam] Route failed. starts=" + starts.Count + " targets=" + targets.Count);
             return false;
         }
 
-        private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets,
+        private static bool TryAStar(NetManager nm, ushort startNode, HashSet<ushort> targets, bool permissive,
             out List<ushort> nodePath, out List<ushort> segmentPath)
         {
             nodePath = null;
@@ -108,7 +114,7 @@ namespace FreeRoam
                     bool fromStart = segment.m_startNode == current;
                     ushort other = fromStart ? segment.m_endNode : segment.m_startNode;
                     if (other == 0 || other == current) continue;
-                    if (!IsDirectionAllowed(info, fromStart)) continue;
+                    if (!permissive && !IsDirectionAllowed(info, fromStart)) continue;
 
                     float speed = Mathf.Max(6f, info.m_averageVehicleLaneSpeed);
                     float length = Mathf.Max(1f, segment.m_averageLength);
