@@ -63,6 +63,7 @@ namespace FreeRoam
         private float wheelDistance;
         private const float NearbyVehicleRadius = 40f;
         private VehicleAudio vehicleAudio;
+        private RadialMap radialMap = new RadialMap();
         private const float MaxForwardSpeed = 55f;   // ~92 km/h in game units
         private const float MaxReverseSpeed = 18f;
         private const float CarAccel = 14f;
@@ -165,6 +166,8 @@ namespace FreeRoam
             }
 
             HandleModeKeys();
+
+            radialMap.Update(driving ? vehiclePos : playerPos, driving ? vehicleYaw : cameraYaw);
         }
 
         private bool CanEnter()
@@ -502,6 +505,11 @@ namespace FreeRoam
             if (Input.GetKeyDown(KeyCode.H))
             {
                 hudVisible = !hudVisible;
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.M))
+            {
+                radialMap.Visible = !radialMap.Visible;
                 return;
             }
             if (Input.GetKeyDown(KeyCode.V))
@@ -1286,11 +1294,11 @@ namespace FreeRoam
             string controls;
             if (driving)
             {
-                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  toggle HUD\nTab  exit car and walk     F5 / Esc  exit Free Roam";
+                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  HUD     M  map\nTab  exit car and walk     F5 / Esc  exit Free Roam";
             }
             else
             {
-                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nH  toggle HUD     F5 / Esc  exit Free Roam";
+                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nH  HUD     M  map     F5 / Esc  exit Free Roam";
             }
             GUI.Label(new Rect(panel.x + 16f, panel.y + 42f, panelW - 32f, panelH - 48f), controls, textStyle);
 
@@ -1311,6 +1319,12 @@ namespace FreeRoam
                 modeText = "WALKING   |   " + viewLabel;
             }
             GUI.Label(modeRect, modeText, modeStyle);
+
+            if (radialMap.Visible)
+            {
+                float mapSize = 220f;
+                radialMap.Draw(new Rect(w - mapSize - 24f, h - mapSize - 24f, mapSize, mapSize), driving ? vehicleYaw : cameraYaw);
+            }
 
             // Temporary message toast.
             if (Time.unscaledTime < messageUntil && !string.IsNullOrEmpty(message))
