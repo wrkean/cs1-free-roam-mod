@@ -270,7 +270,7 @@ namespace FreeRoam
             if (cam == null) return;
             Ray ray = cam.ScreenPointToRay(mouse);
             Vector3 hit;
-            if (!Ground.TryRaycastGround(ray, out hit)) return;
+            if (!Ground.TryRaycastSurface(ray, out hit)) return;
             Ground.Sample sample = Ground.SampleAt(hit.x, hit.z, hit.y + 1f, 3.5f, 4f);
             if (sample.IsDeepWater) return;
             startHoverPos = new Vector3(hit.x, sample.height, hit.z);
@@ -591,7 +591,7 @@ namespace FreeRoam
             if (cam == null) return;
             Ray ray = cam.ScreenPointToRay(mouse);
             Vector3 hit;
-            if (!Ground.TryRaycastGround(ray, out hit))
+            if (!Ground.TryRaycastSurface(ray, out hit))
             {
                 ShowMessage("Pick a dry spot on land.");
                 return;

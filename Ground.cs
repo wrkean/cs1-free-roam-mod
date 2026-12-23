@@ -86,12 +86,12 @@ namespace FreeRoam
         }
 
         /// <summary>
-        /// Marches a camera ray against the terrain surface and snaps the hit to any
-        /// road/network surface above it. Returns false for water or out-of-map hits.
+        /// Marches a camera ray against the terrain surface and returns the hit.
         /// </summary>
-        public static bool TryRaycastGround(Ray ray, out Vector3 hit)
+        private static bool TryRaycastTerrain(Ray ray, out Vector3 hit, out float distance)
         {
             hit = Vector3.zero;
+            distance = 0f;
             TerrainManager terrain = Singleton<TerrainManager>.instance;
             if (terrain == null) return false;
 
@@ -115,15 +115,69 @@ namespace FreeRoam
                     }
                     Vector3 hp = ray.origin + ray.direction * hi;
                     if (Mathf.Abs(hp.x) > 8500f || Mathf.Abs(hp.z) > 8500f) return false;
-                    Sample sample = SampleAt(hp.x, hp.z, hp.y + 2f, 3.5f, 4f);
-                    if (sample.IsDeepWater) return false;
-                    hit = new Vector3(hp.x, sample.height, hp.z);
+                    hit = hp;
+                    distance = hi;
                     return true;
                 }
                 prevT = t;
                 t += Mathf.Max(2f, t * 0.008f);
             }
             return false;
+        }
+
+        /// <summary>
+        /// Casts a camera ray against terrain and the road network, returning whichever surface
+        /// is closest. This lets clicks select an elevated bridge deck instead of the ground below.
+        /// </summary>
+        public static bool TryRaycastSurface(Ray ray, out Vector3 hit)
+        {
+            hit = Vector3.zero;
+            Vector3 terrainHit;
+            float terrainDistance;
+            bool hasTerrain = TryRaycastTerrain(ray, out terrainHit, out terrainDistance);
+
+            Vector3 netHit = Vector3.zero;
+            float netDistance = float.MaxValue;
+            RaycastInput input = MakeCleanInput(ray, 9000f);
+            input.m_ignoreSegmentFlags = NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed;
+            input.m_ignoreNodeFlags = NetNode.Flags.Deleted | NetNode.Flags.Collapsed;
+            input.m_netService.m_service = ItemClass.Service.None;
+            input.m_netService.m_subService = ItemClass.SubService.None;
+            input.m_netService.m_itemLayers = ItemClass.Layer.None;
+            input.m_netService2.m_service = ItemClass.Service.None;
+            input.m_netService2.m_subService = ItemClass.SubService.None;
+            input.m_netService2.m_itemLayers = ItemClass.Layer.None;
+            input.m_netSnap = -1000f;
+            input.m_segmentNameOnly = false;
+            RaycastOutput output;
+            if (RayCast(input, out output) && output.m_netSegment != 0)
+            {
+                netHit = output.m_hitPos;
+                netDistance = Vector3.Distance(ray.origin, netHit);
+            }
+
+            if (netDistance < terrainDistance)
+            {
+                Sample sample = SampleAt(netHit.x, netHit.z, netHit.y + 1f, 2f, 4f);
+                if (sample.IsDeepWater) return false;
+                hit = new Vector3(netHit.x, Mathf.Max(netHit.y, sample.height), netHit.z);
+                return true;
+            }
+            if (hasTerrain)
+            {
+                Sample sample = SampleAt(terrainHit.x, terrainHit.z, terrainHit.y + 1f, 2f, 4f);
+                if (sample.IsDeepWater) return false;
+                hit = new Vector3(terrainHit.x, sample.height, terrainHit.z);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Marches a camera ray against the terrain surface.</summary>
+        public static bool TryRaycastGround(Ray ray, out Vector3 hit)
+        {
+            float distance;
+            return TryRaycastTerrain(ray, out hit, out distance);
         }
 
         /// <summary>Returns true if a building lies along the ray within distance.</summary>
