@@ -104,13 +104,15 @@ in `lib/` and copied next to `FreeRoam.dll` on build.
 `scripts/package.ps1` builds the mod and produces `dist/FreeRoam-<version>.zip`
 containing `Free Roam/FreeRoam.dll`, `CitiesHarmony.API.dll` and an install note.
 It needs `CITIES_SKYLINES_DIR` (or `-p:GameDir`) because the mod compiles against
-the game's assemblies.
+the game's assemblies. The version comes from the `vX.Y.Z` tag when run in CI, or
+from `AssemblyInfo.cs` otherwise.
 
-`.github/workflows/release.yml` runs on every `v*` tag and attaches the zip to a
-GitHub Release. Because the game assemblies cannot be redistributed, the job runs
-on a **self-hosted Windows runner** that has Cities: Skylines installed; set the repository
-variable `CITIES_SKYLINES_DIR` to that install's path. Without such a runner the
-workflow cannot build the mod.
+```powershell
+$env:CITIES_SKYLINES_DIR = "C:\Program Files (x86)\Steam\steamapps\common\Cities_Skylines"
+./scripts/package.ps1
+```
+
+Attach the resulting zip to a GitHub Release manually when publishing a tag.
 
 ## Versioning
 
