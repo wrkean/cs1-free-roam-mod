@@ -18,6 +18,7 @@ namespace FreeRoam
             public float water;
             public bool onNetwork;
             public float networkHeight;
+            public ushort segment;
 
             public bool IsDeepWater
             {
@@ -48,6 +49,7 @@ namespace FreeRoam
             sample.height = sample.terrain;
             sample.onNetwork = false;
             sample.networkHeight = float.NegativeInfinity;
+            sample.segment = 0;
 
             float highest = Mathf.Max(referenceY, sample.terrain);
             float lowest = Mathf.Min(referenceY, sample.terrain) - down;
@@ -75,9 +77,40 @@ namespace FreeRoam
                     sample.height = hitY;
                     sample.networkHeight = hitY;
                     sample.onNetwork = true;
+                    sample.segment = output.m_netSegment;
                 }
             }
             return sample;
+        }
+
+        /// <summary>
+        /// Returns the exact height of the nearest drivable lane on a segment. Lane positions are
+        /// where the game's own vehicles drive, so they sit on the real road surface.
+        /// </summary>
+        public static bool TryGetLaneHeight(ushort segmentId, Vector3 point, out float height)
+        {
+            height = 0f;
+            NetManager nm = Singleton<NetManager>.instance;
+            if (nm == null || segmentId == 0 || segmentId >= nm.m_segments.m_buffer.Length) return false;
+            NetSegment seg = nm.m_segments.m_buffer[segmentId];
+            if ((seg.m_flags & NetSegment.Flags.Created) == 0) return false;
+
+            Vector3 pos = point;
+            uint lane = 0u;
+            int index = -1;
+            float offset = 0f;
+            bool ok = false;
+            try
+            {
+                ok = seg.GetClosestLanePosition(point, NetInfo.LaneType.Vehicle | NetInfo.LaneType.PublicTransport,
+                    VehicleInfo.VehicleType.Car,
+                    VehicleInfo.VehicleCategory.PassengerCar | VehicleInfo.VehicleCategory.CargoTruck | VehicleInfo.VehicleCategory.Bus | VehicleInfo.VehicleCategory.Taxi,
+                    out pos, out lane, out index, out offset);
+            }
+            catch { ok = false; }
+            if (!ok) return false;
+            height = pos.y;
+            return true;
         }
 
         public static float HeightAt(float x, float z, float referenceY)

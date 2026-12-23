@@ -750,19 +750,41 @@ namespace FreeRoam
             Ground.Sample far = Ground.SampleAt(x, z, vehiclePos.y + 1.5f, 6.5f, 6f);
 
             Ground.Sample best = near;
-            if (!lastOnNetwork) return best;
-            // The nearby surface already matches what we were driving on: keep it, even if a
-            // bridge happens to pass overhead a few metres up.
-            if (near.onNetwork && Mathf.Abs(near.height - lastSurfaceHeight) <= 1.5f) return best;
+            if (lastOnNetwork)
+            {
+                // The nearby surface already matches what we were driving on: keep it, even if a
+                // bridge happens to pass overhead a few metres up.
+                if (!(near.onNetwork && Mathf.Abs(near.height - lastSurfaceHeight) <= 1.5f))
+                {
+                    float bestDelta = Mathf.Abs(best.height - lastSurfaceHeight);
+                    ConsiderSurface(mid, ref best, ref bestDelta);
+                    ConsiderSurface(far, ref best, ref bestDelta);
+                }
+            }
 
-            float bestDelta = Mathf.Abs(best.height - lastSurfaceHeight);
-            ConsiderSurface(mid, ref best, ref bestDelta);
-            ConsiderSurface(far, ref best, ref bestDelta);
+            // Lane positions are exactly where the game's vehicles drive; prefer them over the
+            // coarse ray hit so the car sits on the road surface instead of inside it.
+            if (best.onNetwork && best.segment != 0)
+            {
+                float laneHeight;
+                if (Ground.TryGetLaneHeight(best.segment, new Vector3(x, best.height, z), out laneHeight))
+                {
+                    best.height = laneHeight;
+                }
+            }
 
             if (best.onNetwork && !near.onNetwork && Time.unscaledTime - lastSurfaceLogTime > 2f)
             {
                 lastSurfaceLogTime = Time.unscaledTime;
                 Debug.Log("[FreeRoam] Followed elevated surface at " + best.height + " (car " + vehiclePos.y + ", terrain " + near.terrain + ")");
+            }
+            else if (Time.unscaledTime - lastSurfaceLogTime > 2f && Mathf.Abs(best.height - vehiclePos.y) > 0.3f)
+            {
+                lastSurfaceLogTime = Time.unscaledTime;
+                Debug.Log("[FreeRoam] Surface: car=" + vehiclePos.y + " chosen=" + best.height + " net=" + best.onNetwork
+                    + " near=" + near.height + "/" + near.onNetwork + " mid=" + mid.height + "/" + mid.onNetwork
+                    + " far=" + far.height + "/" + far.onNetwork + " last=" + lastSurfaceHeight + "/" + lastOnNetwork
+                    + " terrain=" + near.terrain);
             }
             return best;
         }
