@@ -254,10 +254,21 @@ namespace FreeRoam
             startHoverValid = true;
         }
 
+        /// <summary>Runs the simulation at normal speed. Safe to call repeatedly.</summary>
+        private void SetNormalSimulationSpeed()
+        {
+            SimulationManager sim = Singleton<SimulationManager>.instance;
+            if (sim == null) return;
+            if (sim.SelectedSimulationSpeed == 1 && !sim.SimulationPaused) return;
+            sim.SelectedSimulationSpeed = 1;
+            Debug.Log("[FreeRoam] Simulation speed set to normal.");
+        }
+
         private void Enter(Vector3 start)
         {
             try
             {
+                SetNormalSimulationSpeed();
                 gameCamera = Camera.main;
                 cameraController = ToolsModifierControl.cameraController;
                 if (gameCamera == null || cameraController == null) return;
