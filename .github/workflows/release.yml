@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    # The mod references the game's own assemblies, so it has to build on a
+    # runner with Cities: Skylines installed. Set the repository variable
+    # CITIES_SKYLINES_DIR to the game folder for that runner.
+    runs-on: [self-hosted, linux]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build and package
+        env:
+          CITIES_SKYLINES_DIR: ${{ vars.CITIES_SKYLINES_DIR }}
+        run: |
+          chmod +x scripts/package.sh
+          scripts/package.sh
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
