@@ -64,6 +64,7 @@ namespace FreeRoam
         private const float NearbyVehicleRadius = 40f;
         private VehicleAudio vehicleAudio;
         private RadialMap radialMap = new RadialMap();
+        private bool selectingWaypoint;
         private bool hasWaypoint;
         private Vector3 waypoint;
         private List<Vector3> route;
@@ -88,6 +89,7 @@ namespace FreeRoam
         private float driveCamPitch = 18f;
         private float zoom = 1f;
         private float lastManualLook = -10f;
+        private float ignoreLookUntil;
 
         // Start-location hover indicator.
         private bool startHoverValid;
@@ -121,6 +123,11 @@ namespace FreeRoam
 
         private void Update()
         {
+            if (selectingWaypoint)
+            {
+                UpdateWaypointSelection();
+                return;
+            }
             if (!active)
             {
                 if (selectingStart)
@@ -352,7 +359,8 @@ namespace FreeRoam
 
         public void ExitNow()
         {
-            if (vehiclePromptOpen) CloseVehiclePrompt();
+            if (selectingWaypoint) ResumeFromWaypoint();
+            else if (vehiclePromptOpen) CloseVehiclePrompt();
             else if (active) Exit();
             else if (selectingStart) CancelStartSelection();
         }
@@ -403,15 +411,7 @@ namespace FreeRoam
                     if (returnToExit)
                     {
                         // Keep the current view angle/zoom but focus the camera on the exit spot.
-                        float focusY = Ground.SampleAt(exitFocus.x, exitFocus.z, exitFocus.y + 1f, 3.5f, 6f).height;
-                        Vector3 focus = new Vector3(exitFocus.x, focusY, exitFocus.z);
-                        Vector3 oldTarget = cameraController.m_targetPosition;
-                        Vector3 delta = focus - oldTarget;
-                        delta.y = 0f;
-                        cameraController.m_targetPosition = oldTarget + delta;
-                        cameraController.m_currentPosition += delta;
-                        cameraController.m_targetHeight = focusY;
-                        cameraController.m_currentHeight = focusY;
+                        MoveGameCameraTo(exitFocus);
                     }
                     cameraController.enabled = savedCameraControllerEnabled;
                 }
@@ -479,6 +479,7 @@ namespace FreeRoam
 
         private void HandleMouseLook()
         {
+            if (Time.unscaledTime < ignoreLookUntil) return;
             float mx = Input.GetAxis("Mouse X");
             float my = Input.GetAxis("Mouse Y");
             if (Mathf.Abs(mx) > 0.0001f || Mathf.Abs(my) > 0.0001f)
@@ -515,14 +516,85 @@ namespace FreeRoam
             }
         }
 
-        private void SetWaypointAtCrosshair()
+        /// <summary>Hands the camera back to the game so the user can click a waypoint on the map.</summary>
+        private void BeginWaypointSelection()
         {
-            if (gameCamera == null) return;
-            Ray ray = gameCamera.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f));
+            if (selectingWaypoint) return;
+            selectingWaypoint = true;
+            message = string.Empty;
+            messageUntil = 0f;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            if (gameCamera != null)
+            {
+                gameCamera.rect = savedCamRect;
+                gameCamera.fieldOfView = savedFov;
+                gameCamera.nearClipPlane = savedNear;
+            }
+            if (uiCamera != null) uiCamera.enabled = savedUiCameraEnabled;
+            if (cameraController != null)
+            {
+                MoveGameCameraTo(driving ? vehiclePos : playerPos);
+                cameraController.enabled = savedCameraControllerEnabled;
+            }
+            ToolsModifierControl.SetTool<DefaultTool>();
+            Debug.Log("[FreeRoam] Waypoint selection opened.");
+        }
+
+        private void ResumeFromWaypoint()
+        {
+            if (!selectingWaypoint) return;
+            selectingWaypoint = false;
+            if (cameraController != null) cameraController.enabled = false;
+            ToolsModifierControl.SetTool<DefaultTool>();
+            if (gameCamera != null)
+            {
+                gameCamera.rect = new Rect(0f, 0f, 1f, 1f);
+                gameCamera.fieldOfView = 68f;
+                gameCamera.nearClipPlane = 0.15f;
+            }
+            if (uiCamera != null) uiCamera.enabled = false;
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+            // Ignore the first mouse delta after re-locking the cursor.
+            ignoreLookUntil = Time.unscaledTime + 0.1f;
+        }
+
+        private void MoveGameCameraTo(Vector3 point)
+        {
+            if (cameraController == null) return;
+            float focusY = Ground.SampleAt(point.x, point.z, point.y + 1f, 3.5f, 6f).height;
+            Vector3 focus = new Vector3(point.x, focusY, point.z);
+            Vector3 oldTarget = cameraController.m_targetPosition;
+            Vector3 delta = focus - oldTarget;
+            delta.y = 0f;
+            cameraController.m_targetPosition = oldTarget + delta;
+            cameraController.m_currentPosition += delta;
+            cameraController.m_targetHeight = focusY;
+            cameraController.m_currentHeight = focusY;
+        }
+
+        private void UpdateWaypointSelection()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.G))
+            {
+                ResumeFromWaypoint();
+                return;
+            }
+            if (!Input.GetMouseButtonDown(0)) return;
+            if (UIView.HasModalInput() || UIView.HasInputFocus()) return;
+
+            Vector3 mouse = Input.mousePosition;
+            if (mouse.y < Mathf.Max(110f, Screen.height * 0.1f)) return;
+
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            Ray ray = cam.ScreenPointToRay(mouse);
             Vector3 hit;
             if (!Ground.TryRaycastGround(ray, out hit))
             {
-                ShowMessage("Cannot place a waypoint there.");
+                ShowMessage("Pick a dry spot on land.");
                 return;
             }
             waypoint = hit;
@@ -531,9 +603,8 @@ namespace FreeRoam
             radialMap.Waypoint = waypoint;
             ShowWaypointMarker();
             RecomputeRoute(true);
-            if (route != null) ShowMessage("Waypoint set: " + Mathf.RoundToInt(routeDistance) + " m by road.");
-            else ShowMessage("Waypoint set, but no road route was found.");
             Debug.Log("[FreeRoam] Waypoint set at " + waypoint);
+            ResumeFromWaypoint();
         }
 
         private void ClearWaypoint(bool announce)
@@ -595,7 +666,7 @@ namespace FreeRoam
         {
             if (Input.GetKeyDown(KeyCode.G))
             {
-                SetWaypointAtCrosshair();
+                BeginWaypointSelection();
                 return;
             }
             if (Input.GetKeyDown(KeyCode.Backspace))
@@ -1220,7 +1291,7 @@ namespace FreeRoam
 
         private void LateUpdate()
         {
-            if (!active || gameCamera == null) return;
+            if (!active || gameCamera == null || selectingWaypoint) return;
             gameCamera.nearClipPlane = firstPerson ? 0.05f : 0.15f;
             if (driving)
             {
@@ -1379,6 +1450,11 @@ namespace FreeRoam
                 DrawStartSelectionGui(w, h);
                 return;
             }
+            if (selectingWaypoint)
+            {
+                DrawWaypointSelectionGui(w, h);
+                return;
+            }
 
             if (!hudVisible)
             {
@@ -1395,11 +1471,11 @@ namespace FreeRoam
             string controls;
             if (driving)
             {
-                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  HUD     M  map\nG  set waypoint     Backspace  clear waypoint\nTab  exit car and walk     F5 / Esc  exit Free Roam";
+                controls = "W/S  accelerate / brake-reverse     A/D  steer\nSpace  handbrake     R  reset car     V  camera view\nMouse  look around     Wheel  zoom     H  HUD     M  map\nG  waypoint map     Backspace  clear waypoint\nTab  exit car and walk     F5 / Esc  exit Free Roam";
             }
             else
             {
-                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nG  set waypoint     Backspace  clear waypoint\nH  HUD     M  map     F5 / Esc  exit Free Roam";
+                controls = "WASD  walk     Shift  sprint     Space  jump\nMouse  look around     Wheel  zoom     V  camera view\nTab  drive / summon pickup     E  enter nearest car\nClick a car to drive it     R  reset position\nG  waypoint map     Backspace  clear waypoint\nH  HUD     M  map     F5 / Esc  exit Free Roam";
             }
             GUI.Label(new Rect(panel.x + 16f, panel.y + 42f, panelW - 32f, panelH - 48f), controls, textStyle);
 
@@ -1470,6 +1546,29 @@ namespace FreeRoam
             if (GUI.Button(new Rect(panel.x + 20f, panel.y + 120f, panelW - 40f, 28f), "Cancel  (Esc)", smallButtonStyle))
             {
                 CloseVehiclePrompt();
+            }
+        }
+
+        private void DrawWaypointSelectionGui(float w, float h)
+        {
+            float panelW = Mathf.Min(w - 60f, 660f);
+            float panelH = 118f;
+            Rect panel = new Rect(w * 0.5f - panelW * 0.5f, 48f, panelW, panelH);
+            GUI.Box(panel, GUIContent.none, panelStyle);
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 12f, panelW - 40f, 30f), "FREE ROAM — SET WAYPOINT", titleStyle);
+
+            GUIStyle centered = new GUIStyle(textStyle);
+            centered.alignment = TextAnchor.MiddleCenter;
+            centered.fontSize = 17;
+            GUI.Label(new Rect(panel.x + 20f, panel.y + 46f, panelW - 40f, 60f),
+                "Click anywhere on the map to place a waypoint.\nEsc / G returns to Free Roam without changing it.", centered);
+
+            if (Time.unscaledTime < messageUntil && !string.IsNullOrEmpty(message))
+            {
+                float toastW = Mathf.Min(w - 80f, 520f);
+                Rect toast = new Rect(w * 0.5f - toastW * 0.5f, panel.y + panelH + 14f, toastW, 42f);
+                GUI.Box(toast, GUIContent.none, panelStyle);
+                GUI.Label(toast, message, centered);
             }
         }
 
